@@ -144,7 +144,7 @@ const state = {
   shoe: [],
   shoeTotal: 0,
   rc: 0, // running count in standard Hi-Lo terms
-  phase: 'idle', // idle | insurance | player | dealer | done
+  phase: 'idle', // idle | insurance | player | dealer | done | shoeEnd | review | reviewDone
   dealer: [],
   holeHidden: true,
   hands: [],
@@ -154,7 +154,13 @@ const state = {
   lastCells: [],
   pendingReshuffle: false,
   round: 0, // bumped on restart so an in-progress dealer turn stops
+  shoeLog: freshShoeLog(), // this shoe's results + mistakes, for the end-of-shoe screen
+  review: null, // { items, i, answered, results } while going through mistakes
 };
+
+function freshShoeLog() {
+  return { hands: 0, decisions: 0, correct: 0, units: 0, mistakes: [] };
+}
 
 function buildShoe(msg) {
   const cards = [];
@@ -172,10 +178,19 @@ function buildShoe(msg) {
   if (msg) toast(msg);
 }
 
-function needsReshuffle() {
-  const dealt = state.shoeTotal - state.shoe.length;
-  return state.pendingReshuffle || dealt >= state.shoeTotal * (settings.penetration / 100);
+// A deliberate new shoe (not the emergency one when cards run out mid-hand) also starts a new log
+function startShoe(msg) {
+  buildShoe(msg);
+  state.shoeLog = freshShoeLog();
 }
+
+// Cut card reached
+function shoeFinished() {
+  const dealt = state.shoeTotal - state.shoe.length;
+  return dealt >= state.shoeTotal * (settings.penetration / 100);
+}
+// Shoe ended naturally (a settings change forcing a reshuffle doesn't count)
+const shoeOver = () => !state.pendingReshuffle && shoeFinished();
 
 function draw(visible = true) {
   if (state.shoe.length === 0) buildShoe('Shoe ran out mid-hand — reshuffled, count reset');
@@ -287,15 +302,19 @@ function correctAction(hand, up, avail) {
 /* =========================================================================
    Grading
    ========================================================================= */
-function grade(rec, chosen) {
+// sit = snapshot of the situation, kept so a mistake can be replayed after the shoe
+function grade(rec, chosen, sit) {
   const ok = rec.action === chosen;
   state.lastCells = rec.cells;
 
   if (!state.retrying) {
+    const log = state.shoeLog;
     stats.decisions++;
+    log.decisions++;
     stats.byCat[rec.cat].n++;
     if (ok) {
       stats.correct++;
+      log.correct++;
       stats.byCat[rec.cat].c++;
       stats.streak++;
       stats.best = Math.max(stats.best, stats.streak);
@@ -303,19 +322,31 @@ function grade(rec, chosen) {
       stats.streak = 0;
       stats.mistakes.unshift({ desc: rec.desc, chose: chosen, correct: rec.action });
       stats.mistakes = stats.mistakes.slice(0, 15);
+      log.mistakes.push({ ...sit, rec, chose: chosen });
     }
     save();
   }
 
-  const head = rec.prefixed ? rec.desc : `${rec.desc}:`;
-  if (ok) {
-    setFeedback('ok', `<span class="big">✓ Correct</span> ${head} <b>${ACTION_NAME[rec.action]}</b>. ${rec.note || ''}`);
-  } else {
-    const retry = settings.stopOnMistake ? ' <i>Try again.</i>' : '';
-    setFeedback('bad', `<span class="big">✗ Wrong</span> ${head} correct play is <b>${ACTION_NAME[rec.action]}</b> — you ${ACTION_VERB[chosen]}. ${rec.note || ''}${retry}`);
-  }
+  const retry = !ok && settings.stopOnMistake ? ' <i>Try again.</i>' : '';
+  setFeedback(ok ? 'ok' : 'bad', verdictHTML(rec, chosen, ok, retry));
   renderChart();
   return ok;
+}
+
+function verdictHTML(rec, chosen, ok, tail = '') {
+  const head = rec.prefixed ? rec.desc : `${rec.desc}:`;
+  return ok
+    ? `<span class="big">✓ Correct</span> ${head} <b>${ACTION_NAME[rec.action]}</b>. ${rec.note || ''}${tail}`
+    : `<span class="big">✗ Wrong</span> ${head} correct play is <b>${ACTION_NAME[rec.action]}</b> — you ${ACTION_VERB[chosen]}. ${rec.note || ''}${tail}`;
+}
+
+// Everything needed to put a decision back on the table later
+const copyCard = (c) => ({ rank: c.rank, suit: c.suit });
+function snapshot(hand, avail, extra = {}) {
+  return {
+    kind: 'play', up: copyCard(state.dealer[0]), cards: hand.cards.map(copyCard),
+    avail: { ...avail }, isSplit: hand.isSplit, showR: settings.surrender, ...extra,
+  };
 }
 
 /* =========================================================================
@@ -327,7 +358,8 @@ const isBlackjack = (h) => h.cards.length === 2 && !h.isSplit && evaluate(h.card
 
 function deal() {
   if (!['idle', 'done'].includes(state.phase)) return;
-  if (needsReshuffle()) buildShoe(state.shoeTotal ? 'New shoe — shuffled, count reset to 0' : '');
+  if (state.pendingReshuffle) startShoe('New shoe — shuffled, count reset to 0');
+  else if (shoeFinished()) { showShoeEnd(); return; }
 
   state.dealer = [];
   state.hands = [newHand()];
@@ -337,6 +369,7 @@ function deal() {
   state.retrying = false;
   countCheckMsg = { cls: '', text: '' };
   stats.hands++;
+  state.shoeLog.hands++;
 
   const h = state.hands[0];
   h.cards.push(draw());
@@ -365,7 +398,7 @@ function decideInsurance(take) {
     note: 'Never take insurance or even money with basic strategy.',
   };
   const chosen = take ? 'Y' : 'N';
-  const ok = grade(rec, chosen);
+  const ok = grade(rec, chosen, snapshot(state.hands[0], { Y: true, N: true }, { kind: 'insurance', even }));
   if (!ok && settings.stopOnMistake) { state.retrying = true; render(); return; }
   state.retrying = false;
   if (take) state.insuranceBet = 0.5;
@@ -399,12 +432,18 @@ function afterInsurance(keepFeedback = false) {
     finishRound(units, keepFeedback ? null : 'Blackjack! Pays 3:2. No decision this hand.');
     return;
   }
-  stats.units += units;
+  addUnits(units);
   state.phase = 'player';
   render();
 }
 
+function addUnits(u) {
+  stats.units += u;
+  state.shoeLog.units += u;
+}
+
 function act(action) {
+  if (state.phase === 'review') { reviewAnswer(action); return; }
   if (state.phase === 'insurance') {
     if (action === 'Y' || action === 'N') decideInsurance(action === 'Y');
     return;
@@ -415,7 +454,7 @@ function act(action) {
   if (!avail[action]) return;
 
   const rec = correctAction(hand, state.dealer[0], avail);
-  const ok = grade(rec, action);
+  const ok = grade(rec, action, snapshot(hand, avail));
   if (!ok && settings.stopOnMistake) { state.retrying = true; render(); return; }
   state.retrying = false;
 
@@ -511,12 +550,12 @@ function restartGame() {
   state.round++;
   Object.assign(state, {
     phase: 'idle', dealer: [], hands: [], active: 0, holeHidden: true,
-    insuranceBet: 0, retrying: false, lastCells: [],
+    insuranceBet: 0, retrying: false, lastCells: [], review: null,
   });
   stats = freshStats();
   countCheckMsg = { cls: '', text: '' };
   save();
-  buildShoe('Game restarted — new shoe, stats cleared');
+  startShoe('Game restarted — new shoe, stats cleared');
   closeOverlays();
   setFeedback('info', '<span class="muted">Press <kbd>Space</kbd> or “Deal” to start.</span>');
   renderChart();
@@ -539,7 +578,7 @@ function resolve() {
 }
 
 function finishRound(units, msg) {
-  stats.units += units;
+  addUnits(units);
   // Each player hand counts separately (a split gives two results)
   for (const h of state.hands) {
     if (h.result === 'win') stats.wins++;
@@ -551,7 +590,105 @@ function finishRound(units, msg) {
   state.active = -1;
   save();
   if (msg) setFeedback('info', msg);
+  if (shoeOver()) toast('Cut card reached — that was the last hand of this shoe');
   render();
+}
+
+/* =========================================================================
+   End of shoe & mistake review
+   ========================================================================= */
+const END_PHASES = ['shoeEnd', 'review', 'reviewDone'];
+const cloneCard = (c) => ({ rank: c.rank, suit: c.suit, id: ++cardId });
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const shortDesc = (desc) => desc.replace(/:.*$/, '');
+
+function showShoeEnd() {
+  Object.assign(state, { phase: 'shoeEnd', dealer: [], hands: [], active: -1, review: null, lastCells: [] });
+  renderChart();
+  render();
+}
+
+function newShoe() {
+  Object.assign(state, {
+    phase: 'idle', dealer: [], hands: [], active: 0, holeHidden: true,
+    insuranceBet: 0, retrying: false, lastCells: [], review: null,
+  });
+  startShoe('New shoe — shuffled, count reset to 0');
+  renderChart();
+  deal();
+}
+
+function startReview(items) {
+  if (!items.length) return;
+  state.review = { items, i: 0, answered: null, results: [] };
+  state.phase = 'review';
+  showReviewItem();
+}
+
+// Puts the mistake back on the table exactly as it was (hole card face down)
+function showReviewItem() {
+  const r = state.review;
+  const m = r.items[r.i];
+  r.answered = null;
+  state.dealer = [cloneCard(m.up), { rank: '?', suit: '', id: ++cardId }];
+  state.holeHidden = true;
+  state.hands = [Object.assign(newHand(m.cards.map(cloneCard)), { isSplit: m.isSplit, label: m.isSplit ? 'split hand' : '' })];
+  state.active = 0;
+  state.lastCells = [];
+  const ask = m.kind === 'insurance'
+    ? `Dealer shows an Ace. <b>${m.even ? 'Even money' : 'Insurance'}?</b>`
+    : 'What’s the right play?';
+  setFeedback('info', `<span class="big">Mistake ${r.i + 1} of ${r.items.length}</span> ${ask}`);
+  renderChart();
+  render();
+}
+
+// Review answers are practice: they don't touch your stats
+function reviewAnswer(action) {
+  const r = state.review;
+  if (!r || r.answered !== null) return;
+  const m = r.items[r.i];
+  if (!m.avail[action]) return;
+  const ok = action === m.rec.action;
+  r.answered = action;
+  r.results[r.i] = ok;
+  state.lastCells = m.rec.cells;
+  const h = state.hands[0];
+  h.result = ok ? 'win' : 'lose';
+  h.resultText = ok ? 'Fixed' : 'Missed';
+  const then = !ok && action === m.chose ? 'Same play as in the shoe.' : `In the shoe you ${ACTION_VERB[m.chose]}.`;
+  setFeedback(ok ? 'ok' : 'bad', verdictHTML(m.rec, action, ok, ` <span class="muted">${then}</span>`));
+  renderChart();
+  render();
+}
+
+function nextReview() {
+  const r = state.review;
+  if (!r || r.answered === null) return;
+  if (r.i < r.items.length - 1) { r.i++; showReviewItem(); return; }
+  Object.assign(state, { phase: 'reviewDone', dealer: [], hands: [], active: -1 });
+  render();
+}
+
+const missedInReview = () => (state.review ? state.review.items.filter((_, i) => !state.review.results[i]) : []);
+
+function primaryAction() {
+  if (state.phase === 'shoeEnd' || state.phase === 'reviewDone') newShoe();
+  else if (state.phase === 'review') nextReview();
+  else deal();
+}
+
+function command(a) {
+  switch (a) {
+    case 'deal': deal(); break;
+    case 'newshoe': newShoe(); break;
+    case 'review': startReview(state.shoeLog.mistakes); break;
+    case 'retry': startReview(missedInReview()); break;
+    case 'next': nextReview(); break;
+    case 'exit': showShoeEnd(); break;
+    case 'restart': restartGame(); break;
+    default: act(a);
+  }
 }
 
 /* =========================================================================
@@ -600,42 +737,114 @@ function render() {
   $('playerHands').innerHTML = state.hands.map((h, i) => {
     const active = state.phase === 'player' && i === state.active;
     const cls = ['hand', active && multi ? 'active' : '', state.phase === 'player' && multi && !active ? 'dim' : ''].join(' ');
-    const bet = h.doubled ? '<span>2× bet</span>' : '';
+    const tags = [h.doubled ? '2× bet' : '', h.label || ''].filter(Boolean).map((t) => `<span>${t}</span>`).join('');
     const res = h.result ? `<span class="result ${h.result}">${h.resultText}</span>` : '';
     return `<div class="${cls}">
       <div class="cards">${h.cards.map((c) => cardHTML(c)).join('')}</div>
-      <div class="hand-meta"><span class="total">${totalLabel(h.cards)}</span>${bet}${res}</div>
+      <div class="hand-meta"><span class="total">${totalLabel(h.cards)}</span>${tags}${res}</div>
     </div>`;
   }).join('');
 
+  renderSummary();
   renderActions();
   renderStats();
   renderCount();
   renderShoe();
 }
 
+const INSURANCE_BUTTONS = `
+  <button class="btn no" data-act="N">No thanks <kbd>N</kbd></button>
+  <button class="btn yes" data-act="Y">Take it <kbd>Y</kbd></button>`;
+
+function playButtons(a, showR) {
+  const b = (k, cls, label, key) =>
+    `<button class="btn ${cls}" data-act="${k}" ${a[k] ? '' : 'disabled'}>${label} <kbd>${key}</kbd></button>`;
+  return b('H', 'hit', 'Hit', 'H') +
+    b('S', 'stand', 'Stand', 'S') +
+    b('D', 'double', 'Double', 'D') +
+    b('P', 'split', 'Split', 'P') +
+    (showR ? b('R', 'surrender', 'Surrender', 'R') : '');
+}
+
 function renderActions() {
   const el = $('actions');
-  if (state.phase === 'insurance') {
+  const btn = (act, cls, label, key) => `<button class="btn ${cls}" data-act="${act}">${label} <kbd>${key}</kbd></button>`;
+  switch (state.phase) {
+    case 'insurance': el.innerHTML = INSURANCE_BUTTONS; return;
+    case 'player': el.innerHTML = playButtons(available(cur()), settings.surrender); return;
+    case 'dealer': el.innerHTML = ''; return;
+    case 'review': {
+      const r = state.review;
+      const m = r.items[r.i];
+      const last = r.i === r.items.length - 1;
+      el.innerHTML = (r.answered === null
+        ? (m.kind === 'insurance' ? INSURANCE_BUTTONS : playButtons(m.avail, m.showR))
+        : btn('next', 'deal', last ? 'Finish review' : 'Next mistake', 'Space'))
+        + btn('exit', 'ghost', 'Exit review', 'Esc');
+      return;
+    }
+    case 'shoeEnd': {
+      const n = state.shoeLog.mistakes.length;
+      el.innerHTML = (n ? btn('review', 'review', `Review ${plural(n, 'mistake')}`, 'R') : '')
+        + btn('newshoe', 'deal', 'New shoe', 'Space');
+      return;
+    }
+    case 'reviewDone': {
+      const n = missedInReview().length;
+      el.innerHTML = (n ? btn('retry', 'review', `Retry ${plural(n, 'missed hand')}`, 'R') : '')
+        + btn('newshoe', 'deal', 'New shoe', 'Space');
+      return;
+    }
+    default: {
+      const label = state.phase === 'done' && shoeOver() ? 'Shoe finished — see results'
+        : state.phase === 'idle' ? 'Deal' : 'Deal next hand';
+      el.innerHTML = btn('deal', 'deal', label, 'Space');
+    }
+  }
+}
+
+function renderSummary() {
+  const on = state.phase === 'shoeEnd' || state.phase === 'reviewDone';
+  $('table').classList.toggle('summary-mode', on);
+  const el = $('summary');
+  if (!on) { el.innerHTML = ''; return; }
+  const restart = '<button class="link" data-act="restart">Restart the whole game instead (also clears your stats)</button>';
+
+  if (state.phase === 'shoeEnd') {
+    const L = state.shoeLog;
+    const n = L.mistakes.length;
+    const acc = L.decisions ? `${Math.round((L.correct / L.decisions) * 100)}%` : '–';
+    const byCat = {};
+    L.mistakes.forEach((m) => (byCat[m.rec.cat] = (byCat[m.rec.cat] || 0) + 1));
+    const tile = (v, label, cls = '') => `<div><b class="${cls}">${v}</b><span>${label}</span></div>`;
     el.innerHTML = `
-      <button class="btn no" data-act="N">No thanks <kbd>N</kbd></button>
-      <button class="btn yes" data-act="Y">Take it <kbd>Y</kbd></button>`;
+      <div class="sum-kicker">Cut card reached</div>
+      <div class="sum-title">Shoe complete</div>
+      <div class="sum-tiles">
+        ${tile(L.hands, 'Hands')}${tile(L.decisions, 'Decisions')}${tile(acc, 'Accuracy')}
+        ${tile(fmtUnits(L.units), 'Net units', L.units > 0 ? 'pos' : L.units < 0 ? 'neg' : '')}
+      </div>
+      ${n
+        ? `<div class="sum-sub">You made <b>${plural(n, 'mistake')}</b> this shoe. Go back through them, or shuffle up and keep playing.</div>
+           <div class="sum-cats">${CATS.filter((c) => byCat[c]).map((c) => `<span>${CAT_NAME[c]} · ${byCat[c]}</span>`).join('')}</div>`
+        : '<div class="sum-sub"><b>Perfect shoe</b>: not a single mistake.</div>'}
+      ${restart}`;
     return;
   }
-  if (state.phase === 'player') {
-    const a = available(cur());
-    const b = (k, cls, label, key) =>
-      `<button class="btn ${cls}" data-act="${k}" ${a[k] ? '' : 'disabled'}>${label} <kbd>${key}</kbd></button>`;
-    el.innerHTML =
-      b('H', 'hit', 'Hit', 'H') +
-      b('S', 'stand', 'Stand', 'S') +
-      b('D', 'double', 'Double', 'D') +
-      b('P', 'split', 'Split', 'P') +
-      (settings.surrender ? b('R', 'surrender', 'Surrender', 'R') : '');
-    return;
-  }
-  if (state.phase === 'dealer') { el.innerHTML = ''; return; }
-  el.innerHTML = `<button class="btn deal" data-act="deal">Deal ${state.phase === 'idle' ? '' : 'next hand'} <kbd>Space</kbd></button>`;
+
+  const total = state.review.items.length;
+  const missed = missedInReview();
+  const right = total - missed.length;
+  const allText = total === 1 ? 'You got it right the second time.' : `You got all ${total} right the second time.`;
+  el.innerHTML = `
+    <div class="sum-kicker">Mistake review</div>
+    <div class="sum-title">${missed.length ? `${right} of ${total} right` : 'All fixed!'}</div>
+    <div class="sum-sub">${missed.length ? `Still missing ${plural(missed.length, 'hand')}:` : allText}</div>
+    ${missed.length ? `<ul class="sum-list">${missed.map((m) => `<li>
+        <span class="m-hand">${shortDesc(m.rec.desc)}</span>
+        <span class="muted">${m.cards.map((c) => c.rank + c.suit).join(' ')}</span><br>
+        should <span class="m-good">${ACTION_NAME[m.rec.action].toLowerCase()}</span></li>`).join('')}</ul>` : ''}
+    ${restart}`;
 }
 
 function renderStats() {
@@ -730,13 +939,17 @@ function renderShoe() {
   const left = state.shoe.length;
   $('shoeFill').style.width = `${(left / total) * 100}%`;
   $('shoeCut').style.left = `${100 - settings.penetration}%`;
-  $('shoeText').textContent = `${settings.decks} deck${settings.decks > 1 ? 's' : ''} · ${left}/${total} cards left · reshuffle at ${settings.penetration}%`;
+  const reviewing = state.phase === 'review'
+    ? ` · reviewing mistake ${state.review.i + 1} of ${state.review.items.length}` : '';
+  $('shoeText').textContent = END_PHASES.includes(state.phase)
+    ? `Shoe finished — cut card reached${reviewing}`
+    : `${settings.decks} deck${settings.decks > 1 ? 's' : ''} · ${left}/${total} cards left · reshuffle at ${settings.penetration}%`;
 }
 
 function setFeedback(kind, html) {
   const el = $('feedback');
   el.className = `feedback ${kind}`;
-  el.innerHTML = html;
+  el.innerHTML = `<div>${html}</div>`; // one flex child, so spaces between inline tags survive
   void el.offsetWidth;
   el.classList.add('pop');
 }
@@ -802,7 +1015,10 @@ function syncSettingsUI() {
 }
 
 function shoeChanged() {
-  if (['idle', 'done'].includes(state.phase)) buildShoe('New shoe — shuffled, count reset to 0');
+  // At the end of a shoe, keep it (and its mistakes) around; the next shoe picks up the new deck count
+  if (END_PHASES.includes(state.phase) || (state.phase === 'done' && shoeOver())) {
+    toast(`Next shoe will use ${plural(settings.decks, 'deck')}`);
+  } else if (['idle', 'done'].includes(state.phase)) startShoe('New shoe — shuffled, count reset to 0');
   else { state.pendingReshuffle = true; toast('New shoe will be used from the next hand'); }
 }
 
@@ -849,17 +1065,16 @@ function toggleChart() {
 
 function init() {
   load();
-  buildShoe();
+  startShoe();
   syncSettingsUI();
   bindSettings();
   renderChart();
   render();
 
-  $('actions').addEventListener('click', (e) => {
+  $('table').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-act]');
     if (!btn || btn.disabled) return;
-    const a = btn.dataset.act;
-    if (a === 'deal') deal(); else act(a);
+    command(btn.dataset.act);
   });
   $('btnCount').addEventListener('click', toggleCount);
   $('btnChart').addEventListener('click', toggleChart);
@@ -877,11 +1092,17 @@ function init() {
   document.addEventListener('keydown', (e) => {
     if (e.target.matches('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'escape') { closeOverlays(); return; }
+    if (k === 'escape') {
+      if (document.querySelector('.overlay.open')) closeOverlays();
+      else if (state.phase === 'review' || state.phase === 'reviewDone') showShoeEnd();
+      return;
+    }
     if (k === 'k' || k === '?') { toggleChart(); return; }
     if (document.querySelector('.overlay.open')) return;
     if (k === 'c') { toggleCount(); return; }
-    if (k === ' ' || k === 'enter') { e.preventDefault(); deal(); return; }
+    if (k === ' ' || k === 'enter') { e.preventDefault(); primaryAction(); return; }
+    if (k === 'r' && state.phase === 'shoeEnd') { command('review'); return; }
+    if (k === 'r' && state.phase === 'reviewDone') { command('retry'); return; }
     const map = { h: 'H', s: 'S', d: 'D', p: 'P', r: 'R', y: 'Y', n: 'N' };
     if (map[k]) act(map[k]);
   });
