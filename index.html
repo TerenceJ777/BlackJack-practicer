@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Blackjack Basic Strategy Trainer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <h1>♠ Basic Strategy Trainer</h1>
+    <div class="chips">
+      <div class="chip">Hands<b id="statHands">0</b></div>
+      <div class="chip">Accuracy<b id="statAcc">–</b></div>
+      <div class="chip">Streak<b id="statStreak">0</b></div>
+      <div class="chip">Best<b id="statBest">0</b></div>
+      <div class="chip">Won<b id="statWins" class="c-win">0</b></div>
+      <div class="chip">Lost<b id="statLosses" class="c-lose">0</b></div>
+      <div class="chip">Push<b id="statPushes">0</b></div>
+      <div class="chip">Net<b id="statUnits">0</b></div>
+    </div>
+    <div class="hbtns">
+      <button class="hbtn" id="btnCount" title="Toggle count (C)">Count <kbd>C</kbd></button>
+      <button class="hbtn" id="btnChart" title="Strategy chart (K)">Chart <kbd>K</kbd></button>
+      <button class="hbtn" id="btnRestart" title="Restart: new shoe, count and stats reset">↺ Restart</button>
+      <button class="hbtn" id="btnSettings" title="Settings">⚙ Settings</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="table">
+      <div class="shoe">
+        <div class="shoe-bar"><div class="shoe-fill" id="shoeFill"></div><div class="shoe-cut" id="shoeCut"></div></div>
+        <div class="shoe-text" id="shoeText"></div>
+      </div>
+
+      <div class="area">
+        <div class="area-label">Dealer <span class="total" id="dealerTotal"></span></div>
+        <div class="cards" id="dealerCards"></div>
+      </div>
+
+      <div class="feedback" id="feedback"><span class="muted">Press <kbd>Space</kbd> or “Deal” to start.</span></div>
+
+      <div class="hands" id="playerHands"></div>
+
+      <div class="actions" id="actions"></div>
+    </section>
+
+    <aside class="side">
+      <div class="panel" id="countPanel"></div>
+
+      <div class="panel">
+        <div class="panel-title">Hand results</div>
+        <div id="resultStats"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Accuracy by hand type</div>
+        <div id="catStats"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Recent mistakes</div>
+        <ul class="mistakes" id="mistakes"></ul>
+        <button class="link" id="btnResetStats">Reset stats</button>
+      </div>
+    </aside>
+  </main>
+
+  <!-- Settings drawer -->
+  <div class="overlay" id="settingsOverlay">
+    <div class="drawer" role="dialog" aria-label="Settings">
+      <div class="drawer-head"><h2>Settings</h2><button class="x" data-close>✕</button></div>
+
+      <label class="field">
+        <span>Number of decks: <b id="decksLabel">6</b> <span class="muted" id="cardsLabel">(312 cards)</span></span>
+        <input type="range" id="setDecks" min="1" max="8" step="1" />
+      </label>
+
+      <label class="field">
+        <span>Reshuffle after: <b id="penLabel">75%</b> of the shoe is dealt</span>
+        <input type="range" id="setPen" min="50" max="90" step="5" />
+      </label>
+
+      <div class="field-group">Count</div>
+      <label class="toggle"><input type="checkbox" id="setShowCount" /> <span>Show running &amp; true count</span></label>
+      <label class="toggle"><input type="checkbox" id="setShowTags" /> <span>Show +1 / 0 / −1 tag on each card (when count is shown)</span></label>
+      <label class="field">
+        <span>Count values</span>
+        <select id="setCountSign">
+          <option value="1">Standard Hi-Lo: 2–6 = +1, 7–9 = 0, 10–A = −1</option>
+          <option value="-1">Reversed: 2–6 = −1, 7–9 = 0, 10–A = +1</option>
+        </select>
+      </label>
+
+      <div class="field-group">Table rules</div>
+      <label class="toggle"><input type="checkbox" id="setDAS" /> <span>Double after split (DAS) allowed</span></label>
+      <label class="toggle"><input type="checkbox" id="setSurrender" /> <span>Late surrender allowed</span></label>
+      <label class="toggle"><input type="checkbox" id="setH17" /> <span>Dealer hits soft 17</span></label>
+      <label class="toggle"><input type="checkbox" id="setInsurance" /> <span>Offer insurance / even money (graded: never take it)</span></label>
+
+      <div class="field-group">Training</div>
+      <label class="toggle"><input type="checkbox" id="setStop" /> <span>Make me retry when I'm wrong (wrong moves aren't played)</span></label>
+      <label class="toggle"><input type="checkbox" id="setFast" /> <span>Fast dealer (no animation delay)</span></label>
+
+      <p class="muted small">Changing the number of decks starts a fresh shoe (count resets to 0).</p>
+
+      <div class="field-group">Game</div>
+      <button class="small-btn" id="btnRestart2">↺ Restart game</button>
+      <p class="muted small">New shuffled shoe, count back to 0, table cleared and all stats reset. Your settings are kept.</p>
+    </div>
+  </div>
+
+  <!-- Chart modal -->
+  <div class="overlay" id="chartOverlay">
+    <div class="modal" role="dialog" aria-label="Basic strategy chart">
+      <div class="drawer-head"><h2>Basic Strategy Chart</h2><button class="x" data-close>✕</button></div>
+      <p class="muted small">Your last decision is outlined. Rows are your hand, columns are the dealer's upcard.</p>
+      <div id="chartBody"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
