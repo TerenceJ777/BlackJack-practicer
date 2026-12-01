@@ -18,11 +18,12 @@
       <div class="chip">Lost<b id="statLosses" class="c-lose">0</b></div>
       <div class="chip">Push<b id="statPushes">0</b></div>
       <div class="chip">Net<b id="statUnits">0</b></div>
+      <div class="chip" id="chipBank" hidden>Bank<b id="statBank">$0</b></div>
     </div>
     <div class="hbtns">
       <button class="hbtn" id="btnCount" title="Toggle count (C)">Count <kbd>C</kbd></button>
       <button class="hbtn" id="btnChart" title="Strategy chart (K)">Chart <kbd>K</kbd></button>
-      <button class="hbtn" id="btnRestart" title="Restart: new shoe, count and stats reset">↺ Restart</button>
+      <button class="hbtn" id="btnRestart" title="Restart: new shoe, count, stats and bankroll reset">↺ Restart</button>
       <button class="hbtn" id="btnSettings" title="Settings">⚙ Settings</button>
     </div>
   </header>
@@ -42,6 +43,8 @@
       <div class="feedback" id="feedback"><span class="muted">Press <kbd>Space</kbd> or “Deal” to start.</span></div>
 
       <div class="hands" id="playerHands"></div>
+
+      <div class="betbar" id="betArea" hidden></div>
 
       <div class="summary" id="summary"></div>
 
@@ -101,6 +104,22 @@
       <label class="toggle"><input type="checkbox" id="setH17" /> <span>Dealer hits soft 17</span></label>
       <label class="toggle"><input type="checkbox" id="setInsurance" /> <span>Offer insurance / even money (graded: never take it)</span></label>
 
+      <div class="field-group">Betting</div>
+      <label class="toggle"><input type="checkbox" id="setChips" /> <span>Bet with chips (bankroll, table limits and a chip tray)</span></label>
+      <div id="chipSettings">
+        <label class="field">
+          <span>Table &amp; chip set</span>
+          <select id="setChipSet"></select>
+        </label>
+        <div class="chip-preview" id="chipPreview"></div>
+        <label class="field">
+          <span>Starting bankroll ($) <span class="muted" id="bankHint"></span></span>
+          <input type="number" id="setBank" min="0" step="any" inputmode="decimal" />
+        </label>
+        <button class="small-btn" id="btnResetBank">Reset bankroll</button>
+        <p class="muted small">Click a chip or press its number key to add it. Right-click or Shift-click a chip, click the bet circle, or press <kbd>⌫</kbd> to take one back. Your bet stays up for the next hand. Doubling, splitting and insurance need enough chips to cover them, like at a real table. Changing the table resets your bankroll.</p>
+      </div>
+
       <div class="field-group">Training</div>
       <label class="toggle"><input type="checkbox" id="setStop" /> <span>Make me retry when I'm wrong (wrong moves aren't played)</span></label>
       <label class="toggle"><input type="checkbox" id="setFast" /> <span>Fast dealer (no animation delay)</span></label>
@@ -109,7 +128,7 @@
 
       <div class="field-group">Game</div>
       <button class="small-btn" id="btnRestart2">↺ Restart game</button>
-      <p class="muted small">New shuffled shoe, count back to 0, table cleared and all stats reset. Your settings are kept.</p>
+      <p class="muted small">New shuffled shoe, count back to 0, table cleared, all stats and your bankroll reset. Your settings are kept.</p>
     </div>
   </div>
 

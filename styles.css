@@ -15,6 +15,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -219,6 +220,138 @@ h1 { font-size: 18px; margin: 0; white-space: nowrap; }
 .result.win { background: var(--good); color: #062b16; }
 .result.lose { background: var(--bad); color: #fff; }
 .result.push { background: #c9d1d9; color: #222; }
+
+.bet-tag {
+  background: rgba(0, 0, 0, .3);
+  border-radius: 8px;
+  padding: 2px 7px;
+  color: #ffe08a;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- Chips & betting ---------- */
+.pchip {
+  --c: #cf2236; --s: #fff; --t: #fff;
+  position: relative;
+  flex: none;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 0;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--t);
+  font: 800 14px/1 system-ui, -apple-system, "Segoe UI", sans-serif;
+  background:
+    radial-gradient(circle closest-side, var(--c) 0 77%, transparent 78%),
+    repeating-conic-gradient(var(--c) 0 15deg, var(--s) 15deg 30deg, var(--c) 30deg 45deg);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, .4), 0 0 0 1px rgba(0, 0, 0, .3);
+  user-select: none;
+}
+.pchip::before {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  border: 2px dashed var(--s);
+  opacity: .7;
+}
+.pchip span { position: relative; }
+.pchip .key {
+  position: absolute;
+  bottom: -17px;
+  left: 50%;
+  transform: translateX(-50%);
+  font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-style: normal;
+  color: rgba(255, 255, 255, .55);
+}
+button.pchip { cursor: pointer; transition: transform .08s, opacity .15s; }
+button.pchip:hover { transform: translateY(-3px); }
+button.pchip:active { transform: translateY(0); }
+.pchip.off { opacity: .4; }
+.pchip.sm { width: 46px; height: 46px; font-size: 12px; box-shadow: 0 2px 0 rgba(0, 0, 0, .55), 0 0 0 1px rgba(0, 0, 0, .3); }
+.pchip.sm::before { inset: 7px; }
+.pchip.xs { width: 34px; height: 34px; font-size: 10px; box-shadow: 0 2px 0 rgba(0, 0, 0, .4); }
+.pchip.xs::before { inset: 5px; border-width: 1.5px; }
+
+.betbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 8px 22px;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+.bet-info { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #cfe3d8; }
+.bet-info.left { align-items: flex-end; text-align: right; }
+.bet-info span { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; margin-right: 6px; }
+.bet-info b { color: #fff; font-size: 16px; font-variant-numeric: tabular-nums; }
+.bet-info b.pos { color: #7ee2a8; }
+.bet-info b.neg { color: #ff8a80; }
+
+.bet-center { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.bet-spot {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  border: 2px dashed rgba(255, 255, 255, .4);
+  background: rgba(0, 0, 0, .15);
+  padding: 0;
+  cursor: pointer;
+}
+.betbar.locked .bet-spot { cursor: default; border-color: rgba(242, 194, 48, .7); }
+.spot-empty { font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; color: rgba(255, 255, 255, .5); }
+.stack { position: absolute; left: 50%; bottom: 20px; width: 46px; height: 46px; margin-left: -23px; }
+.stack .pchip { position: absolute; left: 0; }
+.stack-more {
+  position: absolute;
+  left: 52px;
+  top: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: rgba(0, 0, 0, .45);
+  border-radius: 8px;
+  padding: 2px 6px;
+}
+.bet-amt { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 4px; }
+.bet-note { font-size: 11px; color: #ffd27a; min-height: 14px; }
+
+.tray {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 10px 16px 22px;
+  background: rgba(0, 0, 0, .2);
+  border: 1px solid rgba(255, 255, 255, .08);
+  border-radius: 20px;
+}
+.betbar.locked .tray button.pchip { opacity: .35; cursor: default; transform: none; }
+.tray-ctls { display: flex; gap: 6px; margin-left: 8px; }
+.bet-ctl {
+  background: rgba(0, 0, 0, .25);
+  border: 1px solid rgba(255, 255, 255, .2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 7px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.bet-ctl:hover:not(:disabled) { border-color: rgba(255, 255, 255, .45); }
+.bet-ctl:disabled { opacity: .35; cursor: not-allowed; }
+@media (max-width: 560px) {
+  .betbar { grid-template-columns: 1fr auto; }
+  .bet-info.right { grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 16px; }
+}
 
 /* ---------- Feedback ---------- */
 .feedback {
@@ -448,6 +581,21 @@ h1 { font-size: 18px; margin: 0; white-space: nowrap; }
   padding: 8px;
   font-size: 13px;
 }
+.field input[type=number] {
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 13px;
+}
+.chip-preview {
+  background: radial-gradient(ellipse at 50% 30%, var(--felt1), var(--felt2) 90%);
+  border-radius: 12px;
+  padding: 12px;
+  color: #dfeee6;
+}
+.cp-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .field-group {
   margin-top: 20px;
   padding-top: 14px;

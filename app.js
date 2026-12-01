@@ -77,6 +77,9 @@ const DEFAULT_SETTINGS = {
   insurance: true,
   stopOnMistake: false,
   fast: false,
+  chips: false, // bet real (practice) money with a chip tray
+  chipSet: 'low',
+  chipBank: null, // starting bankroll in cents; null = the chip set's suggested amount
 };
 const CATS = ['hard', 'soft', 'pair', 'surrender', 'insurance'];
 const CAT_NAME = { hard: 'Hard', soft: 'Soft', pair: 'Pairs', surrender: 'Surrender', insurance: 'Insurance' };
@@ -93,10 +96,12 @@ const SETTINGS_VERSION = 2;
 
 let settings = { ...DEFAULT_SETTINGS };
 let stats = freshStats();
+let money = { bank: 0, buyIn: 0, bet: [] }; // cents; bet = chips in the circle, in the order placed
 
 function load() {
+  let saved = {};
   try {
-    const saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
+    saved = JSON.parse(localStorage.getItem(STORE_KEY) || '{}');
     settings = { ...DEFAULT_SETTINGS, ...(saved.settings || {}) };
     // v2: surrender became off by default — apply that once to older saved settings
     if ((settings.version || 1) < SETTINGS_VERSION) settings.surrender = false;
@@ -106,9 +111,202 @@ function load() {
       CATS.forEach((c) => (stats.byCat[c] = stats.byCat[c] || { n: 0, c: 0 }));
     }
   } catch { /* ignore corrupt storage */ }
+
+  money = freshMoney();
+  const m = saved.money;
+  if (m) {
+    if (Number.isFinite(m.bank)) money.bank = m.bank;
+    if (Number.isFinite(m.buyIn)) money.buyIn = m.buyIn;
+    if (Array.isArray(m.bet)) money.bet = m.bet.filter((c) => chipSet().chips.includes(c));
+  }
 }
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ settings, stats })); } catch { /* ignore */ }
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ settings, stats, money })); } catch { /* ignore */ }
+}
+
+/* =========================================================================
+   Chips & bankroll (all money is in cents)
+   Limits follow real tables: online RNG / video blackjack goes down to 10¢,
+   live-dealer streams start around $1, casino floors step $10 → $25 → $50,
+   then $100 high-limit rooms and $1,000 salons.
+   ========================================================================= */
+const CHIP_SETS = [
+  { id: 'micro', name: 'Online micro stakes', where: 'RNG & video blackjack',
+    min: 10, max: 10000, bank: 2500, chips: [10, 25, 50, 100, 200, 500] },
+  { id: 'live', name: 'Online live dealer', where: 'Live-dealer streams',
+    min: 100, max: 100000, bank: 20000, chips: [100, 500, 1000, 2500, 5000, 10000] },
+  { id: 'low', name: 'Low-limit casino', where: 'Downtown, locals & weekday tables',
+    min: 1000, max: 100000, bank: 50000, chips: [100, 250, 500, 2500, 10000] },
+  { id: 'mid', name: 'Main-floor casino', where: 'Standard $25 Strip table',
+    min: 2500, max: 500000, bank: 100000, chips: [500, 2500, 10000, 50000, 100000] },
+  { id: 'fifty', name: 'Higher-limit casino', where: '$50 main-floor table',
+    min: 5000, max: 1000000, bank: 250000, chips: [1000, 2500, 5000, 10000, 25000, 50000, 100000] },
+  { id: 'high', name: 'High-limit room', where: '$100-minimum salon',
+    min: 10000, max: 2500000, bank: 500000, chips: [2500, 10000, 50000, 100000, 500000] },
+  { id: 'vip', name: 'High-roller salon', where: '$1,000-minimum private table',
+    min: 100000, max: 10000000, bank: 5000000, chips: [10000, 50000, 100000, 500000, 2500000] },
+];
+
+// [face, edge spots, text] — the usual US casino colors where there is one
+const CHIP_COLORS = {
+  10: ['#9aa4ae', '#ffffff', '#1d2329'], // 10¢ silver
+  25: ['#58b4e3', '#ffffff', '#0b2533'], // 25¢ light blue
+  50: ['#e874aa', '#ffffff', '#ffffff'], // 50¢ pink
+  100: ['#f3f3ef', '#2f5fbf', '#1f3f8a'], // $1 white
+  200: ['#f2d23f', '#ffffff', '#3a2f00'], // $2 yellow
+  250: ['#f29bc4', '#ffffff', '#5a1236'], // $2.50 pink
+  500: ['#cf2236', '#ffffff', '#ffffff'], // $5 red
+  1000: ['#2c6bd3', '#ffffff', '#ffffff'], // $10 blue
+  2500: ['#1e9650', '#ffffff', '#ffffff'], // $25 green
+  5000: ['#ef8420', '#ffffff', '#ffffff'], // $50 orange
+  10000: ['#1c1c1c', '#ffffff', '#ffffff'], // $100 black
+  25000: ['#c2408a', '#ffffff', '#ffffff'], // $250 magenta
+  50000: ['#6a3d9e', '#ffffff', '#ffffff'], // $500 purple
+  100000: ['#eab308', '#1c1c1c', '#1c1c1c'], // $1,000 yellow
+  500000: ['#8b5a2b', '#f3e2c7', '#ffffff'], // $5,000 brown
+  2500000: ['#3fae9f', '#ffffff', '#ffffff'], // $25,000 teal
+};
+
+const IN_ROUND = ['insurance', 'player', 'dealer'];
+const BET_PHASES = ['idle', 'done'];
+
+const sum = (a) => a.reduce((s, x) => s + x, 0);
+const chipSet = () => CHIP_SETS.find((s) => s.id === settings.chipSet) || CHIP_SETS.find((s) => s.id === DEFAULT_SETTINGS.chipSet);
+const startBank = () => settings.chipBank ?? chipSet().bank;
+const betTotal = () => sum(money.bet);
+const canBet = () => settings.chips && BET_PHASES.includes(state.phase);
+const busted = () => settings.chips && money.bank < chipSet().min;
+
+// Largest-chips-first stack worth at most `cents`
+function stackFor(cents) {
+  const out = [];
+  let left = cents;
+  for (const c of [...chipSet().chips].reverse()) while (left >= c) { out.push(c); left -= c; }
+  return out;
+}
+const minStack = () => stackFor(chipSet().min);
+
+function freshMoney() {
+  const start = startBank();
+  return { bank: start, buyIn: start, bet: minStack() };
+}
+
+// Shown "colored up" (fewest chips) when that adds up exactly
+function displayStack(list) {
+  const total = sum(list);
+  const up = stackFor(total);
+  return sum(up) === total && up.length <= list.length ? up : [...list].sort((a, b) => b - a);
+}
+
+function fmtMoney(cents, sign = false) {
+  const r = Math.round(cents);
+  const a = Math.abs(r);
+  const s = '$' + (a / 100).toLocaleString('en-US', a % 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : {});
+  return r < 0 ? `−${s}` : sign && r > 0 ? `+${s}` : s;
+}
+
+function chipLabel(c) {
+  if (c < 100) return `${c}¢`;
+  const d = c / 100;
+  if (d >= 1000) return `${d / 1000}K`;
+  if (Number.isInteger(d)) return String(d);
+  return d % 1 === 0.5 ? `${Math.floor(d)}½` : d.toFixed(2);
+}
+
+function chipHTML(c, { cls = '', act = '', key = '', style = '', title = '' } = {}) {
+  const [face, spot, text] = CHIP_COLORS[c] || ['#777', '#fff', '#fff'];
+  const attrs = `class="pchip ${cls}" style="--c:${face};--s:${spot};--t:${text};${style}"`;
+  const inner = `<span>${chipLabel(c)}</span>${key ? `<i class="key">${key}</i>` : ''}`;
+  return act
+    ? `<button ${attrs} data-act="${act}" title="${title}">${inner}</button>`
+    : `<div ${attrs}>${inner}</div>`;
+}
+
+// Money on the table this round (bets on every hand plus insurance)
+function committedCents() {
+  if (!state.roundBet || !IN_ROUND.includes(state.phase)) return 0;
+  return Math.round((sum(state.hands.map((h) => h.bet)) + state.insuranceBet) * state.roundBet);
+}
+// Can the bankroll cover another `units` (in base bets) this round?
+const canAfford = (units) => !state.roundBet || money.bank - committedCents() >= Math.round(units * state.roundBet);
+
+function betProblem() {
+  const set = chipSet();
+  const t = betTotal();
+  if (busted()) return `Out of chips — rebuy to keep playing`;
+  if (t < set.min) return t ? `Table minimum is ${fmtMoney(set.min)} — add chips` : `Place a bet first (table minimum ${fmtMoney(set.min)})`;
+  if (t > money.bank) return `Your ${fmtMoney(t)} bet is more than your ${fmtMoney(money.bank)} bankroll`;
+  if (t > set.max) return `Table maximum is ${fmtMoney(set.max)}`;
+  return '';
+}
+function overLimit(t) {
+  const set = chipSet();
+  if (t > set.max) return `Table maximum is ${fmtMoney(set.max)}`;
+  if (t > money.bank) return `Not enough chips — your bankroll is ${fmtMoney(money.bank)}`;
+  return '';
+}
+
+function setBet(list) {
+  money.bet = list;
+  save();
+  renderBet();
+  renderActions();
+}
+function addChip(i) {
+  if (!canBet()) return;
+  const c = chipSet().chips[i];
+  if (c === undefined) return;
+  const why = overLimit(betTotal() + c);
+  if (why) { toast(why); return; }
+  setBet([...money.bet, c]);
+}
+function removeChip(i) {
+  if (!canBet()) return;
+  const j = money.bet.lastIndexOf(chipSet().chips[i]);
+  if (j < 0) return;
+  setBet(money.bet.filter((_, k) => k !== j));
+}
+function betUndo() { if (canBet() && money.bet.length) setBet(money.bet.slice(0, -1)); }
+function betClear() { if (canBet()) setBet([]); }
+function betMin() { if (canBet()) setBet(minStack()); }
+function betDouble() {
+  if (!canBet() || !money.bet.length) return;
+  const t = betTotal() * 2;
+  const why = overLimit(t);
+  if (why) { toast(why); return; }
+  const up = stackFor(t);
+  setBet(sum(up) === t ? up : [...money.bet, ...money.bet]);
+}
+
+// After a losing hand, shrink a bet the bankroll can no longer cover
+function fitBet() {
+  const set = chipSet();
+  const cap = Math.min(set.max, money.bank);
+  if (busted() || betTotal() <= cap) return;
+  let b = stackFor(cap);
+  if (sum(b) < set.min) b = minStack();
+  money.bet = b;
+  toast(`Bet lowered to ${fmtMoney(sum(b))} to fit your bankroll`);
+}
+
+function rebuy() {
+  if (!canBet()) return;
+  const add = startBank();
+  money.bank += add;
+  money.buyIn += add;
+  if (betTotal() < chipSet().min || betTotal() > money.bank) money.bet = minStack();
+  save();
+  toast(`Rebuy: ${fmtMoney(add)} in chips`);
+  render();
+}
+
+function resetBankroll() {
+  money.bank = money.buyIn = startBank();
+  money.bet = minStack();
+  // A hand in progress is no longer played for money
+  state.roundBet = 0;
+  state.roundMoney = 0;
+  save();
 }
 
 /* =========================================================================
@@ -156,10 +354,12 @@ const state = {
   round: 0, // bumped on restart so an in-progress dealer turn stops
   shoeLog: freshShoeLog(), // this shoe's results + mistakes, for the end-of-shoe screen
   review: null, // { items, i, answered, results } while going through mistakes
+  roundBet: 0, // cents per base bet this round; 0 = not playing for chips
+  roundMoney: 0, // cents won/lost this round
 };
 
 function freshShoeLog() {
-  return { hands: 0, decisions: 0, correct: 0, units: 0, mistakes: [] };
+  return { hands: 0, decisions: 0, correct: 0, units: 0, money: 0, mistakes: [] };
 }
 
 function buildShoe(msg) {
@@ -221,14 +421,19 @@ function newHand(cards = [], bet = 1) {
 
 function available(hand) {
   const twoCards = hand.cards.length === 2;
+  const cash = canAfford(hand.bet); // doubling and splitting each need another bet
+  const canD = twoCards && !hand.splitAces && (!hand.isSplit || settings.das);
+  const canP = twoCards && pairKey(hand.cards[0]) === pairKey(hand.cards[1]) && state.hands.length < 4;
   return {
     H: true,
     S: true,
-    D: twoCards && !hand.splitAces && (!hand.isSplit || settings.das),
-    P: twoCards && pairKey(hand.cards[0]) === pairKey(hand.cards[1]) && state.hands.length < 4,
+    D: canD && cash,
+    P: canP && cash,
     R: twoCards && settings.surrender && state.hands.length === 1 && !hand.isSplit,
+    short: { D: canD && !cash, P: canP && !cash }, // allowed by the rules, but not enough chips
   };
 }
+const cantDouble = (avail) => (avail.short && avail.short.D ? 'you don’t have the chips to double' : 'you can’t double here');
 
 function pairName(k) {
   return { A: 'Aces', T: '10s', 2: '2s', 3: '3s', 4: '4s', 5: '5s', 6: '6s', 7: '7s', 8: '8s', 9: '9s' }[k];
@@ -259,6 +464,15 @@ function correctAction(hand, up, avail) {
     }
     cat = 'pair';
     prefix = `Pair of ${pairName(k)} ${vs}: don't split${v === 'YN' ? ' (Y/N, no DAS)' : ''}, play it as ${soft ? 'soft' : 'hard'} ${total}. `;
+  } else if (avail.short && avail.short.P) {
+    // A pair the chart would split, but the bankroll can't cover the second bet
+    const k = pairKey(hand.cards[0]);
+    const v = PAIRS[k][col];
+    if (v === 'Y' || (v === 'YN' && settings.das)) {
+      cells.push({ t: 'pairs', r: k, c: col });
+      cat = 'pair';
+      prefix = `Pair of ${pairName(k)} ${vs}: chart says split, but you don’t have the chips — play it as ${soft ? 'soft' : 'hard'} ${total}. `;
+    }
   }
 
   // 2. Late surrender
@@ -282,8 +496,8 @@ function correctAction(hand, up, avail) {
     const v = SOFT[total][col];
     cells.push({ t: 'soft', r: total, c: col });
     let action = v, note = '';
-    if (v === 'D') { action = avail.D ? 'D' : 'H'; if (!avail.D) note = 'Chart says Double, but you can’t double here → Hit.'; }
-    if (v === 'Ds') { action = avail.D ? 'D' : 'S'; if (!avail.D) note = 'Chart says Ds, but you can’t double here → Stand.'; }
+    if (v === 'D') { action = avail.D ? 'D' : 'H'; if (!avail.D) note = `Chart says Double, but ${cantDouble(avail)} → Hit.`; }
+    if (v === 'Ds') { action = avail.D ? 'D' : 'S'; if (!avail.D) note = `Chart says Ds, but ${cantDouble(avail)} → Stand.`; }
     return { action, cat: cat || 'soft', desc: prefix ? prefix.trim() : `Soft ${total} ${vs}`, cells, note, prefixed: !!prefix };
   }
 
@@ -292,7 +506,7 @@ function correctAction(hand, up, avail) {
   const v = HARD[r][col];
   cells.push({ t: 'hard', r, c: col });
   let action = v, note = '';
-  if (v === 'D') { action = avail.D ? 'D' : 'H'; if (!avail.D) note = 'Chart says Double, but you can’t double here → Hit.'; }
+  if (v === 'D') { action = avail.D ? 'D' : 'H'; if (!avail.D) note = `Chart says Double, but ${cantDouble(avail)} → Hit.`; }
   if (settings.surrender && !avail.R && SURR[total] && SURR[total][col] === 'R' && action === 'H') {
     note = (note ? note + ' ' : '') + 'Surrender is only allowed on your original two cards → Hit.';
   }
@@ -358,9 +572,15 @@ const isBlackjack = (h) => h.cards.length === 2 && !h.isSplit && evaluate(h.card
 
 function deal() {
   if (!['idle', 'done'].includes(state.phase)) return;
+  if (!state.pendingReshuffle && shoeFinished()) { showShoeEnd(); return; }
+  if (settings.chips) {
+    const why = betProblem();
+    if (why) { toast(why); return; }
+  }
   if (state.pendingReshuffle) startShoe('New shoe — shuffled, count reset to 0');
-  else if (shoeFinished()) { showShoeEnd(); return; }
 
+  state.roundBet = settings.chips ? betTotal() : 0;
+  state.roundMoney = 0;
   state.dealer = [];
   state.hands = [newHand()];
   state.active = 0;
@@ -391,6 +611,7 @@ function deal() {
 
 function decideInsurance(take) {
   if (state.phase !== 'insurance') return;
+  if (take && !canAfford(0.5)) return; // insurance costs half the bet
   const even = isBlackjack(state.hands[0]);
   const rec = {
     action: 'N', cat: 'insurance', cells: [],
@@ -433,6 +654,7 @@ function afterInsurance(keepFeedback = false) {
     return;
   }
   addUnits(units);
+  state.insuranceBet = 0; // settled (lost) above, so it's no longer on the table
   state.phase = 'player';
   render();
 }
@@ -440,6 +662,12 @@ function afterInsurance(keepFeedback = false) {
 function addUnits(u) {
   stats.units += u;
   state.shoeLog.units += u;
+  if (state.roundBet && u) {
+    const c = Math.round(u * state.roundBet);
+    money.bank += c;
+    state.roundMoney += c;
+    state.shoeLog.money += c;
+  }
 }
 
 function act(action) {
@@ -545,7 +773,7 @@ async function dealerTurn() {
 }
 
 function restartGame() {
-  const ok = confirm('Restart the game?\n\nThis shuffles a new shoe, resets the count to 0, clears the table and resets all your stats.');
+  const ok = confirm('Restart the game?\n\nThis shuffles a new shoe, resets the count to 0, clears the table and resets all your stats and your bankroll.');
   if (!ok) return;
   state.round++;
   Object.assign(state, {
@@ -553,6 +781,7 @@ function restartGame() {
     insuranceBet: 0, retrying: false, lastCells: [], review: null,
   });
   stats = freshStats();
+  resetBankroll();
   countCheckMsg = { cls: '', text: '' };
   save();
   startShoe('Game restarted — new shoe, stats cleared');
@@ -588,9 +817,11 @@ function finishRound(units, msg) {
   }
   state.phase = 'done';
   state.active = -1;
+  if (state.roundBet) fitBet();
   save();
   if (msg) setFeedback('info', msg);
   if (shoeOver()) toast('Cut card reached — that was the last hand of this shoe');
+  if (state.roundBet && busted()) toast(`Out of chips — rebuy ${fmtMoney(startBank())} to keep playing`);
   render();
 }
 
@@ -675,6 +906,7 @@ const missedInReview = () => (state.review ? state.review.items.filter((_, i) =>
 function primaryAction() {
   if (state.phase === 'shoeEnd' || state.phase === 'reviewDone') newShoe();
   else if (state.phase === 'review') nextReview();
+  else if (busted()) rebuy();
   else deal();
 }
 
@@ -687,7 +919,14 @@ function command(a) {
     case 'next': nextReview(); break;
     case 'exit': showShoeEnd(); break;
     case 'restart': restartGame(); break;
-    default: act(a);
+    case 'rebuy': rebuy(); break;
+    case 'betundo': betUndo(); break;
+    case 'betclear': betClear(); break;
+    case 'betx2': betDouble(); break;
+    case 'betmin': betMin(); break;
+    default:
+      if (a.startsWith('chip')) addChip(Number(a.slice(4)));
+      else act(a);
   }
 }
 
@@ -734,17 +973,20 @@ function render() {
 
   // Player hands
   const multi = state.hands.length > 1;
+  const cash = state.roundBet && (IN_ROUND.includes(state.phase) || state.phase === 'done');
   $('playerHands').innerHTML = state.hands.map((h, i) => {
     const active = state.phase === 'player' && i === state.active;
     const cls = ['hand', active && multi ? 'active' : '', state.phase === 'player' && multi && !active ? 'dim' : ''].join(' ');
-    const tags = [h.doubled ? '2× bet' : '', h.label || ''].filter(Boolean).map((t) => `<span>${t}</span>`).join('');
+    const betTag = cash ? `<span class="bet-tag">${fmtMoney(h.bet * state.roundBet)}${h.doubled ? ' · 2×' : ''}</span>` : '';
+    const tags = [h.doubled && !cash ? '2× bet' : '', h.label || ''].filter(Boolean).map((t) => `<span>${t}</span>`).join('');
     const res = h.result ? `<span class="result ${h.result}">${h.resultText}</span>` : '';
     return `<div class="${cls}">
       <div class="cards">${h.cards.map((c) => cardHTML(c)).join('')}</div>
-      <div class="hand-meta"><span class="total">${totalLabel(h.cards)}</span>${tags}${res}</div>
+      <div class="hand-meta"><span class="total">${totalLabel(h.cards)}</span>${betTag}${tags}${res}</div>
     </div>`;
   }).join('');
 
+  renderBet();
   renderSummary();
   renderActions();
   renderStats();
@@ -752,9 +994,75 @@ function render() {
   renderShoe();
 }
 
-const INSURANCE_BUTTONS = `
+const insuranceButtons = (canTake = true) => `
   <button class="btn no" data-act="N">No thanks <kbd>N</kbd></button>
-  <button class="btn yes" data-act="Y">Take it <kbd>Y</kbd></button>`;
+  <button class="btn yes" data-act="Y" ${canTake ? '' : 'disabled title="Not enough chips to cover insurance"'}>Take it <kbd>Y</kbd></button>`;
+
+function renderBet() {
+  const el = $('betArea');
+  const show = settings.chips && !END_PHASES.includes(state.phase);
+  el.hidden = !show;
+  if (!show) { el.innerHTML = ''; return; }
+
+  const set = chipSet();
+  const betting = BET_PHASES.includes(state.phase);
+  const live = IN_ROUND.includes(state.phase);
+  const total = betTotal();
+  const cap = Math.min(set.max, money.bank);
+  const session = money.bank - money.buyIn;
+  const sign = (v) => (v > 0 ? 'pos' : v < 0 ? 'neg' : '');
+  el.classList.toggle('locked', !betting);
+
+  // Bet circle
+  const stack = displayStack(money.bet);
+  const shown = stack.slice(0, 8);
+  const more = stack.length > shown.length ? `<span class="stack-more">+${stack.length - shown.length}</span>` : '';
+  const spot = total
+    ? `<div class="stack">${shown.map((c, i) => chipHTML(c, { cls: 'sm', style: `bottom:${i * 5}px` })).join('')}${more}</div>`
+    : '<span class="spot-empty">Bet</span>';
+
+  let amt = total ? fmtMoney(total) : '—';
+  let note = '';
+  if (live && state.roundBet) {
+    const inPlay = committedCents();
+    if (inPlay !== state.roundBet) { amt = fmtMoney(inPlay); note = 'total in play'; }
+  } else if (live) note = 'bet starts next hand';
+  else if (busted()) note = 'out of chips';
+  else if (total < set.min) note = `table minimum ${fmtMoney(set.min)}`;
+  else if (total > money.bank) note = 'more than your bankroll';
+
+  const result = state.phase === 'done' && state.roundBet
+    ? `<div><span>This hand</span><b class="${sign(state.roundMoney)}">${fmtMoney(state.roundMoney, true)}</b></div>`
+    : '';
+
+  // Chip tray (dimmed while a hand is being played)
+  const tray = set.chips.map((c, i) => chipHTML(c, {
+    act: `chip${i}`, key: i < 9 ? i + 1 : '', cls: betting && total + c > cap ? 'off' : '',
+    title: `${fmtMoney(c)} chip — click to add, right-click or Shift-click to remove`,
+  })).join('');
+  const ctl = (a, label, off) => `<button class="bet-ctl" data-act="${a}" ${off ? 'disabled' : ''}>${label}</button>`;
+  const empty = !money.bet.length;
+  const ctls = ctl('betundo', 'Undo', !betting || empty)
+    + ctl('betclear', 'Clear', !betting || empty)
+    + ctl('betx2', '×2', !betting || empty || total * 2 > cap)
+    + ctl('betmin', 'Min', !betting);
+
+  el.innerHTML = `
+    <div class="bet-info left">
+      <div><span>Bankroll</span><b>${fmtMoney(money.bank)}</b></div>
+      <div><span>Session</span><b class="${sign(session)}">${fmtMoney(session, true)}</b></div>
+    </div>
+    <div class="bet-center">
+      <button class="bet-spot" data-act="betundo" title="${betting && total ? 'Click to take back the last chip' : ''}">${spot}</button>
+      <div class="bet-amt">${amt}</div>
+      <div class="bet-note">${note}</div>
+    </div>
+    <div class="bet-info right">
+      <div><span>Table</span><b>${fmtMoney(set.min)}–${fmtMoney(set.max)}</b></div>
+      ${result}
+    </div>
+    <div class="tray">${tray}<div class="tray-ctls">${ctls}</div></div>`;
+}
 
 function playButtons(a, showR) {
   const b = (k, cls, label, key) =>
@@ -770,7 +1078,7 @@ function renderActions() {
   const el = $('actions');
   const btn = (act, cls, label, key) => `<button class="btn ${cls}" data-act="${act}">${label} <kbd>${key}</kbd></button>`;
   switch (state.phase) {
-    case 'insurance': el.innerHTML = INSURANCE_BUTTONS; return;
+    case 'insurance': el.innerHTML = insuranceButtons(canAfford(0.5)); return;
     case 'player': el.innerHTML = playButtons(available(cur()), settings.surrender); return;
     case 'dealer': el.innerHTML = ''; return;
     case 'review': {
@@ -778,7 +1086,7 @@ function renderActions() {
       const m = r.items[r.i];
       const last = r.i === r.items.length - 1;
       el.innerHTML = (r.answered === null
-        ? (m.kind === 'insurance' ? INSURANCE_BUTTONS : playButtons(m.avail, m.showR))
+        ? (m.kind === 'insurance' ? insuranceButtons() : playButtons(m.avail, m.showR))
         : btn('next', 'deal', last ? 'Finish review' : 'Next mistake', 'Space'))
         + btn('exit', 'ghost', 'Exit review', 'Esc');
       return;
@@ -796,9 +1104,12 @@ function renderActions() {
       return;
     }
     default: {
-      const label = state.phase === 'done' && shoeOver() ? 'Shoe finished — see results'
+      if (busted()) { el.innerHTML = btn('rebuy', 'deal', `Rebuy ${fmtMoney(startBank())}`, 'Space'); return; }
+      const finished = state.phase === 'done' && shoeOver();
+      const label = finished ? 'Shoe finished — see results'
         : state.phase === 'idle' ? 'Deal' : 'Deal next hand';
-      el.innerHTML = btn('deal', 'deal', label, 'Space');
+      const amt = settings.chips && !finished && betTotal() ? ` · ${fmtMoney(betTotal())}` : '';
+      el.innerHTML = btn('deal', 'deal', label + amt, 'Space');
     }
   }
 }
@@ -822,7 +1133,9 @@ function renderSummary() {
       <div class="sum-title">Shoe complete</div>
       <div class="sum-tiles">
         ${tile(L.hands, 'Hands')}${tile(L.decisions, 'Decisions')}${tile(acc, 'Accuracy')}
-        ${tile(fmtUnits(L.units), 'Net units', L.units > 0 ? 'pos' : L.units < 0 ? 'neg' : '')}
+        ${settings.chips
+          ? tile(fmtMoney(L.money, true), 'Net', L.money > 0 ? 'pos' : L.money < 0 ? 'neg' : '')
+          : tile(fmtUnits(L.units), 'Net units', L.units > 0 ? 'pos' : L.units < 0 ? 'neg' : '')}
       </div>
       ${n
         ? `<div class="sum-sub">You made <b>${plural(n, 'mistake')}</b> this shoe. Go back through them, or shuffle up and keep playing.</div>
@@ -856,6 +1169,8 @@ function renderStats() {
   $('statWins').textContent = stats.wins;
   $('statLosses').textContent = stats.losses;
   $('statPushes').textContent = stats.pushes;
+  $('chipBank').hidden = !settings.chips;
+  $('statBank').textContent = fmtMoney(money.bank);
 
   const played = stats.wins + stats.losses + stats.pushes;
   const pct = (n) => (played ? (n / played) * 100 : 0);
@@ -1012,6 +1327,20 @@ function syncSettingsUI() {
   $('setStop').checked = settings.stopOnMistake;
   $('setFast').checked = settings.fast;
   $('btnCount').classList.toggle('on', settings.showCount);
+
+  const set = chipSet();
+  const sel = $('setChipSet');
+  if (!sel.options.length) {
+    sel.innerHTML = CHIP_SETS.map((s) => `<option value="${s.id}">${s.name} · ${fmtMoney(s.min)}–${fmtMoney(s.max)}</option>`).join('');
+  }
+  $('setChips').checked = settings.chips;
+  $('chipSettings').hidden = !settings.chips;
+  sel.value = set.id;
+  $('setBank').value = startBank() / 100;
+  $('bankHint').textContent = `(suggested ${fmtMoney(set.bank)})`;
+  $('chipPreview').innerHTML = `
+    <div class="cp-chips">${set.chips.map((c) => chipHTML(c, { cls: 'xs' })).join('')}</div>
+    <div class="small">${set.where} · ${fmtMoney(set.min)} min, ${fmtMoney(set.max)} max</div>`;
 }
 
 function shoeChanged() {
@@ -1045,6 +1374,36 @@ function bindSettings() {
   bindCheck('setInsurance', 'insurance');
   bindCheck('setStop', 'stopOnMistake');
   bindCheck('setFast', 'fast');
+
+  bindCheck('setChips', 'chips', () => {
+    if (settings.chips && !money.bet.length) { money.bet = minStack(); save(); }
+  });
+  $('setChipSet').addEventListener('change', (e) => {
+    settings.chipSet = e.target.value;
+    settings.chipBank = null; // each table starts with its own suggested bankroll
+    resetBankroll();
+    syncSettingsUI(); render();
+    toast(`${chipSet().name}: ${fmtMoney(startBank())} bankroll, ${fmtMoney(chipSet().min)} minimum bet`);
+  });
+  $('setBank').addEventListener('change', (e) => {
+    const cents = Math.round(Number(e.target.value) * 100);
+    const set = chipSet();
+    if (!Number.isFinite(cents) || cents < set.min || cents > 1e9) {
+      toast(`Bankroll must be between the ${fmtMoney(set.min)} table minimum and $10,000,000`);
+      syncSettingsUI();
+      return;
+    }
+    settings.chipBank = cents === set.bank ? null : cents;
+    resetBankroll();
+    syncSettingsUI(); render();
+    toast(`Bankroll reset to ${fmtMoney(cents)}`);
+  });
+  $('btnResetBank').addEventListener('click', () => {
+    if (!confirm(`Reset your bankroll to ${fmtMoney(startBank())}?`)) return;
+    resetBankroll();
+    render();
+    toast(`Bankroll reset to ${fmtMoney(startBank())}`);
+  });
 }
 
 /* =========================================================================
@@ -1071,10 +1430,19 @@ function init() {
   renderChart();
   render();
 
+  const chipIndex = (btn) => (btn && /^chip\d+$/.test(btn.dataset.act) ? Number(btn.dataset.act.slice(4)) : -1);
   $('table').addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-act]');
     if (!btn || btn.disabled) return;
+    if (e.shiftKey && chipIndex(btn) >= 0) { removeChip(chipIndex(btn)); return; }
     command(btn.dataset.act);
+  });
+  // Right-click a chip in the tray to take one of those back off the bet
+  $('table').addEventListener('contextmenu', (e) => {
+    const i = chipIndex(e.target.closest('button[data-act]'));
+    if (i < 0) return;
+    e.preventDefault();
+    removeChip(i);
   });
   $('btnCount').addEventListener('click', toggleCount);
   $('btnChart').addEventListener('click', toggleChart);
@@ -1100,6 +1468,10 @@ function init() {
     if (k === 'k' || k === '?') { toggleChart(); return; }
     if (document.querySelector('.overlay.open')) return;
     if (k === 'c') { toggleCount(); return; }
+    if (canBet()) {
+      if (/^[1-9]$/.test(k)) { addChip(Number(k) - 1); return; }
+      if (k === 'backspace') { e.preventDefault(); betUndo(); return; }
+    }
     if (k === ' ' || k === 'enter') { e.preventDefault(); primaryAction(); return; }
     if (k === 'r' && state.phase === 'shoeEnd') { command('review'); return; }
     if (k === 'r' && state.phase === 'reviewDone') { command('retry'); return; }
