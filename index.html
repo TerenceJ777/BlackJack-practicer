@@ -22,6 +22,7 @@
     </div>
     <div class="hbtns">
       <button class="hbtn" id="btnCount" title="Toggle count (C)">Count <kbd>C</kbd></button>
+      <button class="hbtn" id="btnTips" title="Toggle tips (T): off = no right/wrong shown, mistakes still tracked">Tips <kbd>T</kbd></button>
       <button class="hbtn" id="btnChart" title="Strategy chart (K)">Chart <kbd>K</kbd></button>
       <button class="hbtn" id="btnRestart" title="Restart: new shoe, count, stats and bankroll reset">↺ Restart</button>
       <button class="hbtn" id="btnSettings" title="Settings">⚙ Settings</button>
@@ -121,6 +122,7 @@
       </div>
 
       <div class="field-group">Training</div>
+      <label class="toggle"><input type="checkbox" id="setShowTips" /> <span>Show tips (right/wrong after each move). Off: mistakes are still tracked for the end-of-shoe review</span></label>
       <label class="toggle"><input type="checkbox" id="setStop" /> <span>Make me retry when I'm wrong (wrong moves aren't played)</span></label>
       <label class="toggle"><input type="checkbox" id="setFast" /> <span>Fast dealer (no animation delay)</span></label>
 

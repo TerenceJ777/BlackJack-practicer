@@ -76,6 +76,7 @@ const DEFAULT_SETTINGS = {
   h17: true,
   insurance: true,
   stopOnMistake: false,
+  showTips: true, // off = play for fun: no right/wrong shown, but mistakes are still logged for the shoe review
   fast: false,
   chips: false, // bet real (practice) money with a chip tray
   chipSet: 'low',
@@ -541,11 +542,18 @@ function grade(rec, chosen, sit) {
     save();
   }
 
-  const retry = !ok && settings.stopOnMistake ? ' <i>Try again.</i>' : '';
+  if (!settings.showTips) {
+    setFeedback('info', `<span class="muted">You ${ACTION_VERB[chosen]}.</span>`);
+    return ok;
+  }
+  const retry = !ok && retryOnMistake() ? ' <i>Try again.</i>' : '';
   setFeedback(ok ? 'ok' : 'bad', verdictHTML(rec, chosen, ok, retry));
   renderChart();
   return ok;
 }
+
+// Retrying would give the mistake away, so it only applies while tips are shown
+const retryOnMistake = () => settings.stopOnMistake && settings.showTips;
 
 function verdictHTML(rec, chosen, ok, tail = '') {
   const head = rec.prefixed ? rec.desc : `${rec.desc}:`;
@@ -620,7 +628,7 @@ function decideInsurance(take) {
   };
   const chosen = take ? 'Y' : 'N';
   const ok = grade(rec, chosen, snapshot(state.hands[0], { Y: true, N: true }, { kind: 'insurance', even }));
-  if (!ok && settings.stopOnMistake) { state.retrying = true; render(); return; }
+  if (!ok && retryOnMistake()) { state.retrying = true; render(); return; }
   state.retrying = false;
   if (take) state.insuranceBet = 0.5;
   afterInsurance(true);
@@ -683,7 +691,7 @@ function act(action) {
 
   const rec = correctAction(hand, state.dealer[0], avail);
   const ok = grade(rec, action, snapshot(hand, avail));
-  if (!ok && settings.stopOnMistake) { state.retrying = true; render(); return; }
+  if (!ok && retryOnMistake()) { state.retrying = true; render(); return; }
   state.retrying = false;
 
   switch (action) {
@@ -1165,6 +1173,8 @@ function renderStats() {
   $('statAcc').textContent = stats.decisions ? `${Math.round((stats.correct / stats.decisions) * 100)}%` : '–';
   $('statStreak').textContent = stats.streak;
   $('statBest').textContent = stats.best;
+  // These would give mistakes away while playing without tips
+  ['statAcc', 'statStreak', 'statBest', 'catStats', 'mistakes'].forEach((id) => { $(id).parentElement.hidden = !settings.showTips; });
   $('statUnits').textContent = fmtUnits(stats.units);
   $('statWins').textContent = stats.wins;
   $('statLosses').textContent = stats.losses;
@@ -1325,6 +1335,8 @@ function syncSettingsUI() {
   $('setH17').checked = settings.h17;
   $('setInsurance').checked = settings.insurance;
   $('setStop').checked = settings.stopOnMistake;
+  $('setShowTips').checked = settings.showTips;
+  $('btnTips').classList.toggle('on', settings.showTips);
   $('setFast').checked = settings.fast;
   $('btnCount').classList.toggle('on', settings.showCount);
 
@@ -1373,6 +1385,7 @@ function bindSettings() {
   bindCheck('setH17', 'h17');
   bindCheck('setInsurance', 'insurance');
   bindCheck('setStop', 'stopOnMistake');
+  bindCheck('setShowTips', 'showTips');
   bindCheck('setFast', 'fast');
 
   bindCheck('setChips', 'chips', () => {
@@ -1414,6 +1427,11 @@ function toggleCount() {
   countCheckMsg = { cls: '', text: '' };
   save(); syncSettingsUI(); render();
 }
+function toggleTips() {
+  settings.showTips = !settings.showTips;
+  save(); syncSettingsUI(); render();
+  toast(settings.showTips ? 'Tips on' : 'Tips off — mistakes are still tracked for the shoe review');
+}
 function openOverlay(id) { $(id).classList.add('open'); }
 function closeOverlays() { document.querySelectorAll('.overlay').forEach((o) => o.classList.remove('open')); }
 function toggleChart() {
@@ -1446,6 +1464,7 @@ function init() {
   });
   $('btnCount').addEventListener('click', toggleCount);
   $('btnChart').addEventListener('click', toggleChart);
+  $('btnTips').addEventListener('click', toggleTips);
   $('btnSettings').addEventListener('click', () => openOverlay('settingsOverlay'));
   $('btnRestart').addEventListener('click', restartGame);
   $('btnRestart2').addEventListener('click', restartGame);
@@ -1468,6 +1487,7 @@ function init() {
     if (k === 'k' || k === '?') { toggleChart(); return; }
     if (document.querySelector('.overlay.open')) return;
     if (k === 'c') { toggleCount(); return; }
+    if (k === 't') { toggleTips(); return; }
     if (canBet()) {
       if (/^[1-9]$/.test(k)) { addChip(Number(k) - 1); return; }
       if (k === 'backspace') { e.preventDefault(); betUndo(); return; }
