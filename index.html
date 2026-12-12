@@ -21,6 +21,7 @@
       <div class="chip" id="chipBank" hidden>Bank<b id="statBank">$0</b></div>
     </div>
     <div class="hbtns">
+      <button class="hbtn" id="btnFriends" title="Play with friends (M)">Multiplayer <kbd>M</kbd></button>
       <button class="hbtn" id="btnCount" title="Toggle count (C)">Count <kbd>C</kbd></button>
       <button class="hbtn" id="btnTips" title="Toggle tips (T): off = no right/wrong shown, mistakes still tracked">Tips <kbd>T</kbd></button>
       <button class="hbtn" id="btnChart" title="Strategy chart (K)">Chart <kbd>K</kbd></button>
@@ -31,6 +32,8 @@
 
   <main class="layout">
     <section class="table" id="table">
+      <div class="mpbar" id="mpBar" hidden></div>
+
       <div class="shoe">
         <div class="shoe-bar"><div class="shoe-fill" id="shoeFill"></div><div class="shoe-cut" id="shoeCut"></div></div>
         <div class="shoe-text" id="shoeText"></div>
@@ -42,6 +45,8 @@
       </div>
 
       <div class="feedback" id="feedback"><span class="muted">Press <kbd>Space</kbd> or “Deal” to start.</span></div>
+
+      <div class="seats" id="seats" hidden></div>
 
       <div class="hands" id="playerHands"></div>
 
@@ -77,6 +82,8 @@
   <div class="overlay" id="settingsOverlay">
     <div class="drawer" role="dialog" aria-label="Settings">
       <div class="drawer-head"><h2>Settings</h2><button class="x" data-close>✕</button></div>
+
+      <p class="mp-note" id="mpRulesNote" hidden>You’re at a multiplayer table. The host’s rules apply, so those settings are locked until you leave.</p>
 
       <label class="field">
         <span>Number of decks: <b id="decksLabel">6</b> <span class="muted" id="cardsLabel">(312 cards)</span></span>
@@ -143,8 +150,43 @@
     </div>
   </div>
 
+  <!-- Multiplayer lobby -->
+  <div class="overlay" id="lobbyOverlay">
+    <div class="modal lobby" role="dialog" aria-label="Play with friends">
+      <div class="drawer-head"><h2>Play with friends</h2><button class="x" data-close>✕</button></div>
+
+      <div id="lobbyOut">
+        <label class="field">
+          <span>Your name</span>
+          <input type="text" id="mpName" maxlength="16" autocomplete="nickname" placeholder="Shown to the table" />
+        </label>
+
+        <div class="lobby-cols">
+          <form id="joinForm">
+            <div class="lobby-title">Join a table</div>
+            <input type="text" id="mpCode" class="code-input" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="CODE" aria-label="Table code" />
+            <button class="btn deal" type="submit">Join</button>
+          </form>
+          <form id="createForm">
+            <div class="lobby-title">Create a table</div>
+            <div class="small lobby-rules" id="lobbyRules"></div>
+            <button class="btn review" type="submit">Create table</button>
+          </form>
+        </div>
+
+        <div class="lobby-msg" id="lobbyMsg" role="status"></div>
+        <p class="muted small">The host’s browser runs the table, so it stays open only while the host keeps this page open. Players connect directly to the host, which means the host and players can see each other’s IP address. Only play with people you trust.</p>
+      </div>
+
+      <div id="lobbyIn" hidden></div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script src="app.js"></script>
+  <script src="table.js"></script>
+  <script src="lib/peerjs.min.js"></script>
+  <script src="multiplayer.js"></script>
 </body>
 </html>

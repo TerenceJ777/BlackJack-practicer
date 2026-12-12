@@ -98,6 +98,7 @@ const SETTINGS_VERSION = 2;
 let settings = { ...DEFAULT_SETTINGS };
 let stats = freshStats();
 let money = { bank: 0, buyIn: 0, bet: [] }; // cents; bet = chips in the circle, in the order placed
+let mp = null; // the multiplayer table you're sitting at (see multiplayer.js); null = playing solo
 
 function load() {
   let saved = {};
@@ -122,7 +123,9 @@ function load() {
   }
 }
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ settings, stats, money })); } catch { /* ignore */ }
+  // At a multiplayer table the rules and chips belong to that table, so the solo ones stay on disk
+  const own = mp ? { settings: { ...settings, ...mp.solo.rules }, money: mp.solo.money } : { settings, money };
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ ...own, stats })); } catch { /* ignore */ }
 }
 
 /* =========================================================================
@@ -175,7 +178,7 @@ const sum = (a) => a.reduce((s, x) => s + x, 0);
 const chipSet = () => CHIP_SETS.find((s) => s.id === settings.chipSet) || CHIP_SETS.find((s) => s.id === DEFAULT_SETTINGS.chipSet);
 const startBank = () => settings.chipBank ?? chipSet().bank;
 const betTotal = () => sum(money.bet);
-const canBet = () => settings.chips && BET_PHASES.includes(state.phase);
+const canBet = () => settings.chips && BET_PHASES.includes(state.phase) && !(mp && mp.ready);
 const busted = () => settings.chips && money.bank < chipSet().min;
 
 // Largest-chips-first stack worth at most `cents`
@@ -292,6 +295,7 @@ function fitBet() {
 
 function rebuy() {
   if (!canBet()) return;
+  if (mp) { mp.send({ type: 'rebuy' }); return; }
   const add = startBank();
   money.bank += add;
   money.buyIn += add;
@@ -363,17 +367,21 @@ function freshShoeLog() {
   return { hands: 0, decisions: 0, correct: 0, units: 0, money: 0, mistakes: [] };
 }
 
-function buildShoe(msg) {
+function shuffledCards(decks) {
   const cards = [];
-  for (let d = 0; d < settings.decks; d++)
+  for (let d = 0; d < decks; d++)
     for (const s of SUITS)
       for (const r of RANKS) cards.push({ rank: r, suit: s, id: ++cardId });
   for (let i = cards.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [cards[i], cards[j]] = [cards[j], cards[i]];
   }
-  state.shoe = cards;
-  state.shoeTotal = cards.length;
+  return cards;
+}
+
+function buildShoe(msg) {
+  state.shoe = shuffledCards(settings.decks);
+  state.shoeTotal = state.shoe.length;
   state.rc = 0;
   state.pendingReshuffle = false;
   if (msg) toast(msg);
@@ -630,6 +638,7 @@ function decideInsurance(take) {
   const ok = grade(rec, chosen, snapshot(state.hands[0], { Y: true, N: true }, { kind: 'insurance', even }));
   if (!ok && retryOnMistake()) { state.retrying = true; render(); return; }
   state.retrying = false;
+  if (mp) { mp.play(chosen); return; }
   if (take) state.insuranceBet = 0.5;
   afterInsurance(true);
 }
@@ -693,6 +702,7 @@ function act(action) {
   const ok = grade(rec, action, snapshot(hand, avail));
   if (!ok && retryOnMistake()) { state.retrying = true; render(); return; }
   state.retrying = false;
+  if (mp) { mp.play(action); return; } // the host deals the cards
 
   switch (action) {
     case 'H':
@@ -814,15 +824,19 @@ function resolve() {
   finishRound(units, null);
 }
 
-function finishRound(units, msg) {
-  addUnits(units);
-  // Each player hand counts separately (a split gives two results)
+// Each player hand counts separately (a split gives two results)
+function tallyHands() {
   for (const h of state.hands) {
     if (h.result === 'win') stats.wins++;
     else if (h.result === 'lose') stats.losses++;
     else if (h.result === 'push') stats.pushes++;
     if (h.resultText === 'Blackjack!') stats.blackjacks++;
   }
+}
+
+function finishRound(units, msg) {
+  addUnits(units);
+  tallyHands();
   state.phase = 'done';
   state.active = -1;
   if (state.roundBet) fitBet();
@@ -912,7 +926,8 @@ function nextReview() {
 const missedInReview = () => (state.review ? state.review.items.filter((_, i) => !state.review.results[i]) : []);
 
 function primaryAction() {
-  if (state.phase === 'shoeEnd' || state.phase === 'reviewDone') newShoe();
+  if (mp) mpPrimary();
+  else if (state.phase === 'shoeEnd' || state.phase === 'reviewDone') newShoe();
   else if (state.phase === 'review') nextReview();
   else if (busted()) rebuy();
   else deal();
@@ -933,7 +948,8 @@ function command(a) {
     case 'betx2': betDouble(); break;
     case 'betmin': betMin(); break;
     default:
-      if (a.startsWith('chip')) addChip(Number(a.slice(4)));
+      if (a.startsWith('mp-')) mpCommand(a.slice(3));
+      else if (a.startsWith('chip')) addChip(Number(a.slice(4)));
       else act(a);
   }
 }
@@ -1000,6 +1016,7 @@ function render() {
   renderStats();
   renderCount();
   renderShoe();
+  if (mp) renderMp();
 }
 
 const insuranceButtons = (canTake = true) => `
@@ -1013,7 +1030,7 @@ function renderBet() {
   if (!show) { el.innerHTML = ''; return; }
 
   const set = chipSet();
-  const betting = BET_PHASES.includes(state.phase);
+  const betting = canBet();
   const live = IN_ROUND.includes(state.phase);
   const total = betTotal();
   const cap = Math.min(set.max, money.bank);
@@ -1113,6 +1130,7 @@ function renderActions() {
     }
     default: {
       if (busted()) { el.innerHTML = btn('rebuy', 'deal', `Rebuy ${fmtMoney(startBank())}`, 'Space'); return; }
+      if (mp) { el.innerHTML = mpBetActions(btn); return; }
       const finished = state.phase === 'done' && shoeOver();
       const label = finished ? 'Shoe finished — see results'
         : state.phase === 'idle' ? 'Deal' : 'Deal next hand';
@@ -1353,6 +1371,11 @@ function syncSettingsUI() {
   $('chipPreview').innerHTML = `
     <div class="cp-chips">${set.chips.map((c) => chipHTML(c, { cls: 'xs' })).join('')}</div>
     <div class="small">${set.where} · ${fmtMoney(set.min)} min, ${fmtMoney(set.max)} max</div>`;
+
+  // At a multiplayer table the rules are fixed and only the host's shoe counts
+  $('mpRulesNote').hidden = !mp;
+  ['setDecks', 'setPen', 'setDAS', 'setSurrender', 'setH17', 'setInsurance', 'setChips', 'setChipSet', 'setBank',
+    'btnResetBank', 'btnRestart', 'btnRestart2'].forEach((id) => { $(id).disabled = !!mp; });
 }
 
 function shoeChanged() {
@@ -1430,7 +1453,7 @@ function toggleCount() {
 function toggleTips() {
   settings.showTips = !settings.showTips;
   save(); syncSettingsUI(); render();
-  toast(settings.showTips ? 'Tips on' : 'Tips off — mistakes are still tracked for the shoe review');
+  toast(settings.showTips ? 'Tips on' : `Tips off — mistakes are still tracked ${mp ? 'in your stats' : 'for the shoe review'}`);
 }
 function openOverlay(id) { $(id).classList.add('open'); }
 function closeOverlays() { document.querySelectorAll('.overlay').forEach((o) => o.classList.remove('open')); }
@@ -1488,6 +1511,7 @@ function init() {
     if (document.querySelector('.overlay.open')) return;
     if (k === 'c') { toggleCount(); return; }
     if (k === 't') { toggleTips(); return; }
+    if (k === 'm') { e.preventDefault(); openLobby(); return; }
     if (canBet()) {
       if (/^[1-9]$/.test(k)) { addChip(Number(k) - 1); return; }
       if (k === 'backspace') { e.preventDefault(); betUndo(); return; }

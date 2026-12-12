@@ -6,3 +6,14 @@ open "/Users/terryj/Documents/VSCode/BlackJack practicer/index.html"
 
 open index.html
 
+
+## Multiplayer ##
+
+Press Multiplayer (M), create a table, and send the invite link or code to up to 5 friends.
+
+The table uses the host's current Settings and runs in the host's browser, so it closes when the host closes or refreshes the page. Invite links only work from the hosted page, not from a file opened on your computer.
+
+app.js: solo game, strategy, rendering
+table.js: the shared table (shoe, seats, turns, payouts), runs only for the host
+multiplayer.js: lobby, connections, showing the shared table
+lib/peerjs.min.js: PeerJS 1.5.5, connects the browsers (MIT license)
