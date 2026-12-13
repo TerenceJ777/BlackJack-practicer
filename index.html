@@ -128,6 +128,12 @@
         <p class="muted small">Click a chip or press its number key to add it. Right-click or Shift-click a chip, click the bet circle, or press <kbd>⌫</kbd> to take one back. Your bet stays up for the next hand. Doubling, splitting and insurance need enough chips to cover them, like at a real table. Changing the table resets your bankroll.</p>
       </div>
 
+      <div class="field-group">Buttons</div>
+      <div id="buttonRows"></div>
+      <div class="actions btn-preview" id="buttonPreview" inert></div>
+      <p class="muted small">Change the text, color and keyboard key of each button.</p>
+      <button class="small-btn" id="btnResetButtons">Reset buttons</button>
+
       <div class="field-group">Training</div>
       <label class="toggle"><input type="checkbox" id="setShowTips" /> <span>Show tips (right/wrong after each move). Off: mistakes are still tracked for the end-of-shoe review</span></label>
       <label class="toggle"><input type="checkbox" id="setStop" /> <span>Make me retry when I'm wrong (wrong moves aren't played)</span></label>
@@ -145,7 +151,8 @@
   <div class="overlay" id="chartOverlay">
     <div class="modal" role="dialog" aria-label="Basic strategy chart">
       <div class="drawer-head"><h2>Basic Strategy Chart</h2><button class="x" data-close>✕</button></div>
-      <p class="muted small">Your last decision is outlined. Rows are your hand, columns are the dealer's upcard.</p>
+      <div class="best-move" id="bestMove" role="status" hidden></div>
+      <p class="muted small" id="chartHint"></p>
       <div id="chartBody"></div>
     </div>
   </div>
@@ -169,6 +176,8 @@
           </form>
           <form id="createForm">
             <div class="lobby-title">Create a table</div>
+            <label class="toggle"><input type="checkbox" id="mpChips" /> <span>Bet with chips</span></label>
+            <select id="mpChipSet" aria-label="Table and chip set"></select>
             <div class="small lobby-rules" id="lobbyRules"></div>
             <button class="btn review" type="submit">Create table</button>
           </form>

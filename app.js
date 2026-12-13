@@ -61,6 +61,48 @@ const SURR_ORDER = [16, 15, 14];
 const ACTION_NAME = { H: 'Hit', S: 'Stand', D: 'Double', P: 'Split', R: 'Surrender', Y: 'Take insurance', N: 'Decline insurance' };
 const ACTION_VERB = { H: 'hit', S: 'stood', D: 'doubled', P: 'split', R: 'surrendered', Y: 'took insurance', N: 'declined' };
 
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+
+/* =========================================================================
+   Custom play buttons: text, color and key
+   ========================================================================= */
+const CUSTOM_BUTTONS = ['H', 'S', 'D', 'P'];
+const DEFAULT_BUTTONS = {
+  H: { label: 'Hit', color: '#f5f5f2', key: 'h' },
+  S: { label: 'Stand', color: '#f2c230', key: 's' },
+  D: { label: 'Double', color: '#22b573', key: 'd' },
+  P: { label: 'Split', color: '#3cb8b5', key: 'p' },
+};
+const ARROW_KEYS = { arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→' };
+const TAKEN_KEYS = {
+  c: 'Count', t: 'Tips', k: 'Chart', '?': 'Chart', m: 'Multiplayer', r: 'Surrender', y: 'Insurance', n: 'Insurance',
+};
+const keyName = (k) => ARROW_KEYS[k] || k.toUpperCase();
+const usableKey = (k) => Object.hasOwn(ARROW_KEYS, k) || (k.length === 1 && k !== ' ' && !Object.hasOwn(TAKEN_KEYS, k));
+
+// Saved buttons, with anything missing or broken put back to its default
+function readButtons(saved) {
+  const out = {};
+  for (const a of CUSTOM_BUTTONS) {
+    const b = saved?.[a] || {};
+    const d = DEFAULT_BUTTONS[a];
+    out[a] = {
+      label: String(b.label ?? '').trim().slice(0, 12) || d.label,
+      color: /^#[0-9a-f]{6}$/i.test(b.color) ? b.color : d.color,
+      key: typeof b.key === 'string' && usableKey(b.key) ? b.key : d.key,
+    };
+  }
+  const clash = new Set(CUSTOM_BUTTONS.map((a) => out[a].key)).size < CUSTOM_BUTTONS.length;
+  if (clash) CUSTOM_BUTTONS.forEach((a) => { out[a].key = DEFAULT_BUTTONS[a].key; });
+  return out;
+}
+
+// Dark or white text, whichever reads better on the color
+function inkOn(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return r * 0.299 + g * 0.587 + b * 0.114 > 140 ? '#15171a' : '#ffffff';
+}
+
 /* =========================================================================
    Settings & persistence
    ========================================================================= */
@@ -81,6 +123,7 @@ const DEFAULT_SETTINGS = {
   chips: false, // bet real (practice) money with a chip tray
   chipSet: 'low',
   chipBank: null, // starting bankroll in cents; null = the chip set's suggested amount
+  buttons: DEFAULT_BUTTONS,
 };
 const CATS = ['hard', 'soft', 'pair', 'surrender', 'insurance'];
 const CAT_NAME = { hard: 'Hard', soft: 'Soft', pair: 'Pairs', surrender: 'Surrender', insurance: 'Insurance' };
@@ -113,6 +156,7 @@ function load() {
       CATS.forEach((c) => (stats.byCat[c] = stats.byCat[c] || { n: 0, c: 0 }));
     }
   } catch { /* ignore corrupt storage */ }
+  settings.buttons = readButtons(settings.buttons);
 
   money = freshMoney();
   const m = saved.money;
@@ -625,15 +669,17 @@ function deal() {
   afterInsurance();
 }
 
+const insuranceAdvice = (even) => ({
+  action: 'N', cat: 'insurance', cells: [],
+  desc: even ? 'Even money vs dealer Ace' : 'Insurance vs dealer Ace',
+  note: 'Never take insurance or even money with basic strategy.',
+});
+
 function decideInsurance(take) {
   if (state.phase !== 'insurance') return;
   if (take && !canAfford(0.5)) return; // insurance costs half the bet
   const even = isBlackjack(state.hands[0]);
-  const rec = {
-    action: 'N', cat: 'insurance', cells: [],
-    desc: even ? 'Even money vs dealer Ace' : 'Insurance vs dealer Ace',
-    note: 'Never take insurance or even money with basic strategy.',
-  };
+  const rec = insuranceAdvice(even);
   const chosen = take ? 'Y' : 'N';
   const ok = grade(rec, chosen, snapshot(state.hands[0], { Y: true, N: true }, { kind: 'insurance', even }));
   if (!ok && retryOnMistake()) { state.retrying = true; render(); return; }
@@ -1017,6 +1063,7 @@ function render() {
   renderCount();
   renderShoe();
   if (mp) renderMp();
+  if ($('chartOverlay').classList.contains('open')) renderChart(); // keep its best move current
 }
 
 const insuranceButtons = (canTake = true) => `
@@ -1090,13 +1137,11 @@ function renderBet() {
 }
 
 function playButtons(a, showR) {
-  const b = (k, cls, label, key) =>
-    `<button class="btn ${cls}" data-act="${k}" ${a[k] ? '' : 'disabled'}>${label} <kbd>${key}</kbd></button>`;
-  return b('H', 'hit', 'Hit', 'H') +
-    b('S', 'stand', 'Stand', 'S') +
-    b('D', 'double', 'Double', 'D') +
-    b('P', 'split', 'Split', 'P') +
-    (showR ? b('R', 'surrender', 'Surrender', 'R') : '');
+  const custom = CUSTOM_BUTTONS.map((k) => {
+    const { label, color, key } = settings.buttons[k];
+    return `<button class="btn" style="background:${color};color:${inkOn(color)}" data-act="${k}" ${a[k] ? '' : 'disabled'}>${esc(label)} <kbd>${esc(keyName(key))}</kbd></button>`;
+  }).join('');
+  return custom + (showR ? `<button class="btn surrender" data-act="R" ${a.R ? '' : 'disabled'}>Surrender <kbd>R</kbd></button>` : '');
 }
 
 function renderActions() {
@@ -1307,19 +1352,39 @@ function toast(msg) {
 }
 
 /* ---------- Strategy chart ---------- */
-function chartTable(t, title, order, data, rowLabel, cellText, cellClass) {
-  const head = `<tr><th class="rowh"></th>${COL_LABELS.map((l) => `<th>${l}</th>`).join('')}</tr>`;
-  const body = order.map((r) => {
-    const tds = data[r].map((v, c) => {
-      const hl = state.lastCells.some((x) => x.t === t && String(x.r) === String(r) && x.c === c) ? ' hl' : '';
-      return `<td class="${cellClass(v)}${hl}">${cellText(v)}</td>`;
-    }).join('');
-    return `<tr><th class="rowh">${rowLabel(r)}</th>${tds}</tr>`;
-  }).join('');
-  return `<div class="chart-title">${title}</div><table class="chart">${head}${body}</table>`;
+// The chart's answer to the decision in front of you, or null when there's nothing to decide
+function currentAdvice() {
+  switch (state.phase) {
+    case 'player': return correctAction(cur(), state.dealer[0], available(cur()));
+    case 'insurance': return insuranceAdvice(isBlackjack(state.hands[0]));
+    case 'review': return state.review.answered === null ? state.review.items[state.review.i].rec : null;
+    default: return null;
+  }
 }
 
-function renderChart() {
+let chartSpot = ''; // which best move the chart last scrolled to
+
+// Marks the best move for the current decision, or else outlines the last decision
+function renderChart(opened = false) {
+  const advice = currentAdvice();
+  const cells = advice ? advice.cells : state.lastCells;
+  // The last cell looked up decides, except for a pair you can't afford to split
+  const last = advice && advice.cells.at(-1);
+  const best = last && !(last.t === 'pairs' && advice.action !== 'P') ? last : null;
+  const at = (x, t, r) => !!x && x.t === t && String(x.r) === String(r);
+
+  const chartTable = (t, title, order, data, rowLabel, cellText, cellClass) => {
+    const head = `<tr><th class="rowh"></th>${COL_LABELS.map((l, c) => `<th class="${best && best.t === t && best.c === c ? 'on' : ''}">${l}</th>`).join('')}</tr>`;
+    const body = order.map((r) => {
+      const tds = data[r].map((v, c) => {
+        const mark = at(best, t, r) && best.c === c ? ' best' : cells.some((x) => at(x, t, r) && x.c === c) ? ' hl' : '';
+        return `<td class="${cellClass(v)}${mark}">${cellText(v)}</td>`;
+      }).join('');
+      return `<tr><th class="rowh${at(best, t, r) ? ' on' : ''}">${rowLabel(r)}</th>${tds}</tr>`;
+    }).join('');
+    return `<div class="chart-title">${title}</div><table class="chart">${head}${body}</table>`;
+  };
+
   const pairs = chartTable('pairs', 'Pair splitting', PAIR_ORDER, PAIRS,
     (r) => `${r},${r}`, (v) => (v === 'YN' ? 'Y/N' : v), (v) => ({ Y: 'c-y', YN: 'c-yn', N: 'c-n' }[v]));
   const soft = chartTable('soft', 'Soft totals', SOFT_ORDER, SOFT,
@@ -1333,7 +1398,22 @@ function renderChart() {
     ${soft}<div class="chart-key">D = double if allowed, otherwise hit · Ds = double if allowed, otherwise stand</div>
     ${hard}
     ${surr}
-    <div class="chart-title">Insurance or even money: don't take</div>`;
+    <div class="chart-title ${advice && advice.cat === 'insurance' ? 'best-line' : ''}">Insurance or even money: don't take</div>`;
+
+  $('bestMove').hidden = !advice;
+  if (advice) {
+    const color = settings.buttons[advice.action]?.color || '#c3cad3';
+    $('bestMove').innerHTML = `
+      <div>Best move: <span class="move" style="background:${color};color:${inkOn(color)}">${ACTION_NAME[advice.action]}</span></div>
+      <div class="small">${advice.desc}${advice.note ? ` ${advice.desc.endsWith('.') ? '' : '· '}${advice.note}` : ''}</div>`;
+  }
+  $('chartHint').textContent = `${advice ? 'The best move for your hand is highlighted.' : 'Your last decision is outlined.'} Rows are your hand, columns are the dealer's upcard.`;
+
+  const spot = advice ? JSON.stringify([advice.action, advice.cells]) : '';
+  const target = $('chartBody').querySelector('.best, .best-line');
+  if (opened && !target) $('chartOverlay').firstElementChild.scrollTop = 0;
+  else if (target && (opened || spot !== chartSpot)) target.scrollIntoView({ block: 'center' });
+  chartSpot = spot;
 }
 
 /* =========================================================================
@@ -1372,10 +1452,85 @@ function syncSettingsUI() {
     <div class="cp-chips">${set.chips.map((c) => chipHTML(c, { cls: 'xs' })).join('')}</div>
     <div class="small">${set.where} · ${fmtMoney(set.min)} min, ${fmtMoney(set.max)} max</div>`;
 
+  syncButtons();
+
   // At a multiplayer table the rules are fixed and only the host's shoe counts
   $('mpRulesNote').hidden = !mp;
   ['setDecks', 'setPen', 'setDAS', 'setSurrender', 'setH17', 'setInsurance', 'setChips', 'setChipSet', 'setBank',
     'btnResetBank', 'btnRestart', 'btnRestart2'].forEach((id) => { $(id).disabled = !!mp; });
+}
+
+let keyFor = null; // the play button waiting for its new key
+
+function syncButtons() {
+  const rows = $('buttonRows');
+  if (!rows.children.length) {
+    rows.innerHTML = CUSTOM_BUTTONS.map((a) => `<div class="btn-row" data-for="${a}">
+      <span>${ACTION_NAME[a]}</span>
+      <input type="text" maxlength="12" data-set="label" aria-label="${ACTION_NAME[a]} button text" />
+      <input type="color" data-set="color" aria-label="${ACTION_NAME[a]} button color" />
+      <button class="small-btn" data-set="key" title="Click, then press the new key"></button>
+    </div>`).join('');
+  }
+  for (const row of rows.children) {
+    const a = row.dataset.for;
+    const b = settings.buttons[a];
+    const [label, color, key] = ['label', 'color', 'key'].map((f) => row.querySelector(`[data-set="${f}"]`));
+    if (document.activeElement !== label) label.value = b.label;
+    color.value = b.color;
+    key.textContent = keyFor === a ? 'Press a key…' : `Key: ${keyName(b.key)}`;
+    key.classList.toggle('waiting', keyFor === a);
+  }
+  $('buttonPreview').innerHTML = playButtons({ H: true, S: true, D: true, P: true }, false);
+}
+
+function setButtons(buttons) {
+  settings.buttons = readButtons(buttons);
+  save();
+  syncButtons();
+  render();
+}
+
+function pickKey(k) {
+  if (['shift', 'control', 'alt', 'meta', 'capslock'].includes(k)) return;
+  const a = keyFor;
+  keyFor = null;
+  if (k === 'escape') { syncButtons(); return; }
+  if (!usableKey(k)) {
+    toast(Object.hasOwn(TAKEN_KEYS, k) ? `${keyName(k)} is already used for ${TAKEN_KEYS[k]}` : 'Pick a letter, number, symbol or arrow key');
+    syncButtons();
+    return;
+  }
+  const next = { ...settings.buttons };
+  const other = CUSTOM_BUTTONS.find((x) => x !== a && next[x].key === k);
+  if (other) {
+    next[other] = { ...next[other], key: next[a].key };
+    toast(`${ACTION_NAME[a]} and ${ACTION_NAME[other]} swapped keys`);
+  }
+  next[a] = { ...next[a], key: k };
+  setButtons(next);
+}
+
+function bindButtonSettings() {
+  const rows = $('buttonRows');
+  const which = (e) => [e.target.closest('.btn-row')?.dataset.for, e.target.dataset.set];
+  rows.addEventListener('input', (e) => {
+    const [a, field] = which(e);
+    setButtons({ ...settings.buttons, [a]: { ...settings.buttons[a], [field]: e.target.value } });
+  });
+  // An emptied or padded name shows what is really used
+  rows.addEventListener('focusout', (e) => {
+    const [a, field] = which(e);
+    if (field === 'label') e.target.value = settings.buttons[a].label;
+  });
+  document.addEventListener('click', (e) => {
+    const [a, field] = which(e);
+    const next = field === 'key' ? a : null;
+    if (next === keyFor) return;
+    keyFor = next;
+    syncButtons();
+  });
+  $('btnResetButtons').addEventListener('click', () => { setButtons(DEFAULT_BUTTONS); toast('Buttons reset'); });
 }
 
 function shoeChanged() {
@@ -1460,7 +1615,7 @@ function closeOverlays() { document.querySelectorAll('.overlay').forEach((o) => 
 function toggleChart() {
   const o = $('chartOverlay');
   if (o.classList.contains('open')) closeOverlays();
-  else { renderChart(); openOverlay('chartOverlay'); }
+  else { openOverlay('chartOverlay'); renderChart(true); }
 }
 
 function init() {
@@ -1468,6 +1623,7 @@ function init() {
   startShoe();
   syncSettingsUI();
   bindSettings();
+  bindButtonSettings();
   renderChart();
   render();
 
@@ -1500,6 +1656,7 @@ function init() {
   });
 
   document.addEventListener('keydown', (e) => {
+    if (keyFor) { e.preventDefault(); pickKey(e.key.toLowerCase()); return; }
     if (e.target.matches('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'escape') {
@@ -1519,7 +1676,9 @@ function init() {
     if (k === ' ' || k === 'enter') { e.preventDefault(); primaryAction(); return; }
     if (k === 'r' && state.phase === 'shoeEnd') { command('review'); return; }
     if (k === 'r' && state.phase === 'reviewDone') { command('retry'); return; }
-    const map = { h: 'H', s: 'S', d: 'D', p: 'P', r: 'R', y: 'Y', n: 'N' };
+    const play = CUSTOM_BUTTONS.find((a) => settings.buttons[a].key === k);
+    if (play) { e.preventDefault(); act(play); return; }
+    const map = { r: 'R', y: 'Y', n: 'N' };
     if (map[k]) act(map[k]);
   });
 }

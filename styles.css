@@ -392,10 +392,6 @@ button.pchip:active { transform: translateY(0); }
 .btn:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 rgba(0, 0, 0, .35); }
 .btn:disabled { opacity: .3; cursor: not-allowed; }
 .btn kbd { margin-left: 6px; color: inherit; border-color: rgba(0, 0, 0, .2); background: rgba(0, 0, 0, .1); }
-.btn.hit { background: #f5f5f2; }
-.btn.stand { background: var(--gold); }
-.btn.double { background: var(--green); }
-.btn.split { background: var(--teal); }
 .btn.surrender { background: #c3cad3; }
 .btn.deal { background: var(--gold); min-width: 220px; }
 .btn.no { background: var(--green); }
@@ -608,6 +604,22 @@ button.pchip:active { transform: translateY(0); }
 .toggle { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; font-size: 14px; cursor: pointer; line-height: 1.35; }
 .toggle input { margin-top: 2px; accent-color: var(--green); width: 16px; height: 16px; flex: none; }
 
+/* ---------- Custom play buttons ---------- */
+.btn-row { display: grid; grid-template-columns: 52px 1fr 40px 104px; align-items: center; gap: 8px; margin: 10px 0; font-size: 14px; }
+.btn-row input[type=text] {
+  min-width: 0;
+  background: var(--panel2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  font-size: 13px;
+}
+.btn-row input[type=color] { width: 40px; height: 34px; padding: 2px; background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.btn-row .waiting { border-color: var(--gold); color: var(--gold); }
+.btn-preview { margin: 14px 0; padding: 12px; gap: 8px; border-radius: 12px; background: var(--felt2); }
+.btn-preview .btn { min-width: 0; padding: 10px 12px; font-size: 13px; }
+
 /* ---------- Strategy chart ---------- */
 .chart-title { font-weight: 800; margin: 18px 0 6px; font-size: 14px; letter-spacing: 1px; text-transform: uppercase; }
 table.chart { border-collapse: collapse; width: 100%; font-size: 12px; table-layout: fixed; }
@@ -621,6 +633,30 @@ table.chart th.rowh { width: 52px; }
 .c-ds, .c-yn { background: var(--teal); color: #072827; }
 .c-blank { background: #e6e8e6; }
 td.hl { outline: 3px solid #ff3d7f; outline-offset: -3px; position: relative; z-index: 1; }
+td.best {
+  outline: 4px solid #ff3d7f;
+  outline-offset: -2px;
+  font-size: 15px;
+  position: relative;
+  z-index: 2;
+}
+table.chart th.on { background: #ff3d7f; color: #fff; }
+.chart-title.best-line { outline: 3px solid #ff3d7f; outline-offset: 4px; border-radius: 4px; }
+.best-move {
+  position: sticky;
+  top: -18px; /* the modal's padding, so nothing shows above it */
+  z-index: 3;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--panel2);
+  border: 2px solid #ff3d7f;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, .45);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.best-move .small { font-weight: 400; margin-top: 2px; }
+.best-move .move { display: inline-block; padding: 3px 12px; margin-left: 4px; border-radius: 8px; }
 .chart-key { font-size: 12px; color: var(--muted); margin-top: 4px; }
 
 /* ---------- Toast ---------- */
@@ -733,6 +769,8 @@ button:disabled, input:disabled, select:disabled { cursor: not-allowed; }
 }
 .lobby-cols .btn { min-width: 0; margin-top: auto; }
 .lobby-title { font-weight: 700; font-size: 15px; }
+.lobby-cols .toggle { margin: 0; }
+.lobby-cols select { width: 100%; min-width: 0; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px; font-size: 13px; }
 .lobby-rules { color: var(--muted); line-height: 1.45; }
 .lobby input[type=text] {
   width: 100%;

@@ -35,7 +35,6 @@ const REJOIN_TRIES = 8;
 const NAME_KEY = 'bjTrainer.name';
 const SEAT_KEY = 'bjTrainer.seat'; // per tab: lets a refreshed page take its seat back
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const randomText = (chars, n) => [...crypto.getRandomValues(new Uint32Array(n))].map((x) => chars[x % chars.length]).join('');
 
 /* =========================================================================
@@ -369,7 +368,7 @@ function tickClock() {
 function createTable(name) {
   lobbyMsg('Opening a table…', true);
   const code = randomText(CODE_CHARS, CODE_LENGTH);
-  const rules = readRules(settings);
+  const rules = newTableRules();
   const peer = new Peer(PEER_PREFIX + code, PEER_OPTIONS);
   const conns = new Map(); // seat token -> connection
   let table = null;
@@ -605,7 +604,7 @@ function copyInvite() {
 
 function lobbyMsg(text, busy = false) {
   $('lobbyMsg').textContent = text;
-  document.querySelectorAll('#lobbyOut button, #lobbyOut input').forEach((el) => { el.disabled = busy; });
+  document.querySelectorAll('#lobbyOut button, #lobbyOut input, #lobbyOut select').forEach((el) => { el.disabled = busy; });
 }
 
 function renderLobby() {
@@ -623,14 +622,29 @@ function renderLobby() {
       ${mp.host ? '<p class="muted small">Keep this page open: closing or refreshing it ends the table for everyone.</p>' : ''}`;
     return;
   }
-  const set = chipSet();
-  $('lobbyRules').textContent = [
-    plural(settings.decks, 'deck'),
-    settings.h17 ? 'dealer hits soft 17' : 'dealer stands on soft 17',
-    settings.das ? 'double after split' : 'no double after split',
-    settings.surrender ? 'late surrender' : 'no surrender',
-    settings.chips ? `chips, ${fmtMoney(set.min)}–${fmtMoney(set.max)} bets, ${fmtMoney(startBank())} each` : 'no chips',
-  ].join(' · ') + '. Uses your current Settings.';
+  $('mpChips').checked = settings.chips;
+  $('mpChipSet').innerHTML = $('setChipSet').innerHTML;
+  $('mpChipSet').value = chipSet().id;
+  renderLobbyRules();
+}
+
+// Chips are chosen in the lobby; every other rule comes from the host's Settings
+function newTableRules() {
+  const set = $('mpChipSet').value;
+  return readRules({
+    ...settings, chips: $('mpChips').checked, chipSet: set, chipBank: set === settings.chipSet ? settings.chipBank : null,
+  });
+}
+function renderLobbyRules() {
+  const r = newTableRules();
+  const set = CHIP_SETS.find((s) => s.id === r.chipSet);
+  $('mpChipSet').hidden = !r.chips;
+  $('lobbyRules').textContent = `${r.chips ? `Everyone starts with ${fmtMoney(r.chipBank ?? set.bank)}. ` : ''}From your Settings: ${[
+    plural(r.decks, 'deck'),
+    r.h17 ? 'dealer hits soft 17' : 'dealer stands on soft 17',
+    r.das ? 'double after split' : 'no double after split',
+    r.surrender ? 'late surrender' : 'no surrender',
+  ].join(', ')}.`;
 }
 
 function openLobby() {
@@ -660,6 +674,7 @@ function initMultiplayer() {
     if (code.length !== CODE_LENGTH) { lobbyMsg(`Table codes are ${CODE_LENGTH} characters long.`); $('mpCode').focus(); return; }
     joinTable(code, name);
   });
+  ['mpChips', 'mpChipSet'].forEach((id) => $(id).addEventListener('change', renderLobbyRules));
   $('createForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const name = lobbyName();
