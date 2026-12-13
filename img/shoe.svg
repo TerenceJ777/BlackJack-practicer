@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 130 100">
+  <defs>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4a505a"/><stop offset="1" stop-color="#14161a"/></linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6d7580"/><stop offset="1" stop-color="#363b43"/></linearGradient>
+    <linearGradient id="front" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3d434c"/><stop offset="1" stop-color="#1b1e23"/></linearGradient>
+    <pattern id="deck" width="3" height="10" patternUnits="userSpaceOnUse"><rect width="3" height="10" fill="#f4f1ea"/><rect width="1" height="10" fill="#b9b3a6"/></pattern>
+    <pattern id="back" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#9d3341"/><rect width="3" height="6" fill="#8a2331"/></pattern>
+  </defs>
+  <ellipse cx="72" cy="90" rx="54" ry="7" fill="#000" opacity=".35"/>
+  <!-- long side with a window onto the cards -->
+  <path d="M42 36L120 18Q126 17 126 23V66Q126 71 121 73L56 93Q50 94 49 88Z" fill="url(#side)" stroke="#0b0c0e"/>
+  <path d="M58 45L116 31V50L60 67Z" fill="url(#deck)" stroke="#0b0c0e" stroke-opacity=".6"/>
+  <path d="M58 45L116 31V36L58 51Z" fill="#fff" opacity=".35"/>
+  <!-- lid -->
+  <path d="M30 30L108 10Q113 9 117 12L126 20L42 39Z" fill="url(#lid)" stroke="#0b0c0e"/>
+  <!-- sloped front, and the next card waiting in the mouth -->
+  <path d="M30 30L42 37L52 92Q46 94 42 90L12 70Q8 67 11 62Z" fill="url(#front)" stroke="#0b0c0e"/>
+  <path d="M30 41L38 45L44 80L19 65Z" fill="#fdfdfb"/>
+  <path d="M30.500 44L36 47L41 75L22.500 64Z" fill="url(#back)"/>
+</svg>

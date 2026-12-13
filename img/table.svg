@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="rail" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6a4328"/><stop offset=".35" stop-color="#4a2c18"/><stop offset="1" stop-color="#26140a"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e0a877" stop-opacity=".55"/><stop offset=".6" stop-color="#b9814f" stop-opacity=".18"/><stop offset="1" stop-color="#d89c68" stop-opacity=".5"/>
+    </linearGradient>
+    <radialGradient id="felt" cx=".5" cy=".3" r=".75">
+      <stop offset="0" stop-color="#2b8d5c"/><stop offset=".5" stop-color="#1a6a43"/><stop offset="1" stop-color="#0b3822"/>
+    </radialGradient>
+    <filter id="cloth" x="0" y="0" width="1" height="1">
+      <feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" seed="4"/>
+      <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 .55 -.12"/>
+      <feComposite in2="SourceGraphic" operator="in"/>
+    </filter>
+    <filter id="soft" x="-.1" y="-.1" width="1.2" height="1.2"><feGaussianBlur stdDeviation="7"/></filter>
+    <clipPath id="inside"><path d="M46 27H854Q866 27 866 39V188C866 386 668 484 450 484S34 386 34 188V39Q34 27 46 27Z"/></clipPath>
+  </defs>
+  <!-- padded rail -->
+  <path d="M34 8H866Q892 8 892 34V190C892 404 684 512 450 512S8 404 8 190V34Q8 8 34 8Z" fill="url(#rail)"/>
+  <path d="M35 11H865Q889 11 889 35V190C889 402 682 509 450 509S11 402 11 190V35Q11 11 35 11Z" fill="none" stroke="url(#shine)" stroke-width="2.5"/>
+  <path d="M40 19H860Q878 19 878 37V189C878 394 676 497 450 497S22 394 22 189V37Q22 19 40 19Z" fill="none" stroke="#fff" stroke-opacity=".07" stroke-width="6"/>
+  <!-- felt -->
+  <path id="f" d="M46 27H854Q866 27 866 39V188C866 386 668 484 450 484S34 386 34 188V39Q34 27 46 27Z" fill="url(#felt)"/>
+  <path d="M46 27H854Q866 27 866 39V188C866 386 668 484 450 484S34 386 34 188V39Q34 27 46 27Z" fill="#000" filter="url(#cloth)" opacity=".35"/>
+  <g clip-path="url(#inside)">
+    <path d="M46 27H854Q866 27 866 39V188C866 386 668 484 450 484S34 386 34 188V39Q34 27 46 27Z" fill="none" stroke="#000" stroke-opacity=".6" stroke-width="16" filter="url(#soft)"/>
+  </g>
+  <path d="M46 27H854Q866 27 866 39V188C866 386 668 484 450 484S34 386 34 188V39Q34 27 46 27Z" fill="none" stroke="#d9b45a" stroke-opacity=".75" stroke-width="2"/>
+</svg>

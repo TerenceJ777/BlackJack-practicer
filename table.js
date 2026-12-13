@@ -7,15 +7,18 @@
    the page or the solo game's `state`, and uses just the pure card helpers
    from app.js.
    ========================================================================= */
-const MAX_SEATS = 6;
+const MAX_SEATS = 5;
 const TABLE_RULES = ['decks', 'penetration', 'das', 'surrender', 'h17', 'insurance', 'chips', 'chipSet', 'chipBank'];
 const TABLE_TIMES = {
   turn: 45000, // to play a hand or answer insurance
   bet: 30000, // for the others once somebody has bet
   away: 5000, // replaces the above while the player is disconnected
   seat: 120000, // a disconnected player's seat and chips are kept this long
-  pace: 600, // between dealer cards
+  ...MOTION, // how long everybody's cards need to move
+  lag: 150, // extra, for messages on their way to the players
 };
+// Steps that run by themselves: there is nobody to wait for, and the timer is in use
+const MOVING_PHASES = ['dealing', 'checking', 'dealer'];
 
 class Table {
   constructor(rules, onChange, times = {}) {
@@ -24,7 +27,7 @@ class Table {
     this.times = { ...TABLE_TIMES, ...times };
     this.seats = [];
     this.lastNum = 0;
-    this.phase = 'betting'; // betting | insurance | player | dealer
+    this.phase = 'betting'; // betting | dealing | insurance | checking | player | dealer
     this.round = 0;
     this.settled = 0; // last round that was paid out
     this.turn = null; // { seat, hand } while phase is 'player'
@@ -133,10 +136,8 @@ class Table {
     // Mid-round: stand on everything and free the seat once the round is paid
     seat.online = false;
     seat.leaving = true;
-    if (this.phase === 'insurance' && seat.insured === null) {
-      seat.insured = false;
-      if (this.insuranceDone()) return;
-    }
+    if (seat.insured === null) seat.insured = false;
+    if (this.phase === 'insurance' && this.insuranceDone()) return;
     if (this.phase === 'player') {
       seat.hands.forEach((h) => { h.done = true; });
       if (this.turn.seat === seat) { this.advance(); return; }
@@ -196,7 +197,7 @@ class Table {
   }
   // Starts the clock if somebody is holding up the others. `fresh` restarts it for a new decision.
   arm(fresh = false) {
-    if (this.phase === 'dealer') return; // the dealer's own steps use the timer
+    if (MOVING_PHASES.includes(this.phase)) return;
     const late = this.waitingOn();
     const gone = late.length > 0 && late.every((s) => !s.online);
     if (!late.length || (!gone && this.online.length < 2)) { this.stopClock(); return; }
@@ -222,10 +223,11 @@ class Table {
       this.advance();
     }
   }
-  // One dealer step after another
+  // Shows the table as it is now, and goes on when everybody's cards have moved
   later(fn, ms) {
     this.stopClock();
-    this.timer = setTimeout(fn, ms);
+    this.timer = setTimeout(fn, ms + this.times.lag);
+    this.emit();
   }
 
   /* ---------- A round ---------- */
@@ -249,11 +251,16 @@ class Table {
     for (const s of dealt) s.hands[0].cards.push(this.draw());
     this.dealer.push(this.draw(false)); // hole card isn't counted until revealed
 
-    if (this.dealer[0].rank === 'A' && this.rules.insurance) {
-      this.phase = 'insurance';
-      this.arm(true);
-      this.emit();
-    } else this.afterInsurance();
+    this.phase = 'dealing';
+    this.later(() => this.dealt(), (dealt.length + 1) * 2 * this.times.gap + this.times.fly);
+  }
+  dealt() {
+    if (this.dealer[0].rank !== 'A' || !this.rules.insurance) { this.checkHole(); return; }
+    this.phase = 'insurance';
+    this.turnId++;
+    if (this.insuranceDone()) return; // everybody left already
+    this.arm(true);
+    this.emit();
   }
 
   insure(id, take, turnId) {
@@ -267,8 +274,23 @@ class Table {
   }
   insuranceDone() {
     if (this.players.some((s) => s.insured === null)) return false;
-    this.afterInsurance();
+    this.checkHole();
     return true;
+  }
+
+  // With an Ace or a ten up, the dealer looks at the hole card before anyone plays
+  checkHole() {
+    if (!mayHaveBlackjack(this.dealer[0])) { this.afterInsurance(); return; }
+    this.phase = 'checking';
+    this.later(() => {
+      if (evaluate(this.dealer).total === 21) this.showHole(() => this.afterInsurance());
+      else this.afterInsurance();
+    }, this.times.peek);
+  }
+  showHole(then) {
+    this.phase = 'dealer';
+    this.revealHole();
+    this.later(then, this.times.flip);
   }
 
   afterInsurance() {
@@ -286,11 +308,7 @@ class Table {
         this.pay(s, 1.5);
       } else if (s.leaving) h.done = true;
     }
-    if (dealerBJ) {
-      this.revealHole();
-      this.finish();
-      return;
-    }
+    if (dealerBJ) { this.finish(); return; }
     this.phase = 'player';
     this.nextSeat(0);
   }
@@ -385,23 +403,16 @@ class Table {
     this.phase = 'dealer';
     this.turn = null;
     this.turnId++;
-    this.stopClock();
-    this.emit();
-    const { pace } = this.times;
+    const { fly, rest } = this.times;
     const live = this.players.some((s) => s.hands.some((h) => !h.result && !h.surrendered && evaluate(h.cards).total <= 21));
     const step = () => {
       const { total, soft } = evaluate(this.dealer);
       if (live && (total < 17 || (total === 17 && soft && this.rules.h17))) {
         this.dealer.push(this.draw());
-        this.emit();
-        this.later(step, pace);
+        this.later(step, fly + rest);
       } else this.resolve();
     };
-    this.later(() => {
-      this.revealHole();
-      this.emit();
-      this.later(step, pace);
-    }, pace);
+    this.later(() => this.showHole(step), fly + rest); // the last player's card may still be on its way
   }
 
   resolve() {

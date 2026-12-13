@@ -84,21 +84,51 @@ h1 { font-size: 18px; margin: 0; white-space: nowrap; }
 
 /* ---------- Table ---------- */
 .table {
-  background: radial-gradient(ellipse at 50% 25%, var(--felt1), var(--felt2) 75%);
-  border-radius: 28px;
-  border: 10px solid #3d2b1b;
-  box-shadow: inset 0 0 70px rgba(0, 0, 0, .55), 0 10px 30px rgba(0, 0, 0, .4);
-  padding: 18px 20px 22px;
+  background: radial-gradient(ellipse at 50% 15%, #2d2522, #151110 80%);
+  border-radius: 20px;
+  border: 1px solid #3a2f2a;
+  padding: 10px 12px 18px;
   min-height: 600px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  container-type: inline-size; /* the layout below depends on the table's own width */
 }
 
-.shoe { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #cfe3d8; }
-.shoe-bar { position: relative; flex: 0 0 160px; height: 8px; background: rgba(0, 0, 0, .35); border-radius: 4px; overflow: visible; }
+/* The picture of the table, with the dealer at the flat side and five spots in a half circle */
+.felt { position: relative; height: 520px; background: url(img/table.svg) center / 100% 100% no-repeat; }
+.felt-print { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.felt-print text { text-anchor: middle; fill: #f0d37a; font-family: Georgia, "Times New Roman", serif; font-variant-numeric: lining-nums; }
+.felt-print .print-main { font-size: 27px; font-weight: 700; letter-spacing: 3px; opacity: .62; }
+.felt-print .print-sub { font-size: 12px; letter-spacing: 2px; fill: #e8efe9; opacity: .55; }
+
+.shoe { position: absolute; left: 6%; top: 42px; width: 150px; font-size: 11px; line-height: 1.4; color: #cfe3d8; }
+.shoe-bar { position: relative; height: 8px; margin-bottom: 6px; background: rgba(0, 0, 0, .35); border-radius: 4px; }
 .shoe-fill { height: 100%; background: #9fd8b8; border-radius: 4px; transition: width .3s; }
 .shoe-cut { position: absolute; top: -3px; width: 3px; height: 14px; background: var(--bad); border-radius: 2px; }
+.shoe-pic { position: absolute; right: 6%; top: 30px; width: 122px; height: 94px; background: url(img/shoe.svg) center / contain no-repeat; }
+#shoeMouth { position: absolute; left: 24%; top: 61%; } /* where the cards come out */
+
+.felt .area { position: absolute; top: 32px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; }
+#dealerNote { position: absolute; top: 100%; margin-top: 6px; }
+.dealer-note {
+  display: inline-block;
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: rgba(10, 12, 10, .93);
+  border: 1px solid var(--gold);
+  color: #ffe9a8;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.dealer-note.checking { animation: pop .2s ease-out; }
+.dealer-note.checking i { font-style: normal; animation: blink 1s infinite; }
+.dealer-note.checking i:nth-child(2) { animation-delay: .2s; }
+.dealer-note.checking i:nth-child(3) { animation-delay: .4s; }
+.dealer-note.clear { border-color: var(--good); color: #b8f3cf; animation: note-out 1.6s ease-in both; }
+@keyframes blink { 0%, 100% { opacity: .15; } 40% { opacity: 1; } }
+@keyframes note-out { 0%, 70% { opacity: 1; } 100% { opacity: 0; visibility: hidden; } }
 
 .area { text-align: center; }
 .area-label {
@@ -106,7 +136,7 @@ h1 { font-size: 18px; margin: 0; white-space: nowrap; }
   text-transform: uppercase;
   letter-spacing: 1.5px;
   color: #cfe3d8;
-  margin-bottom: 10px;
+  min-height: 22px;
 }
 .total {
   display: inline-block;
@@ -119,20 +149,21 @@ h1 { font-size: 18px; margin: 0; white-space: nowrap; }
   color: #fff;
   font-weight: 700;
 }
-.total:empty { display: none; }
+.total.late { animation: appear .12s var(--delay) both; } /* waits for its cards to land */
+@keyframes appear { from { opacity: 0; } }
 
 /* ---------- Cards ---------- */
 .cards {
   display: flex;
   justify-content: center;
-  min-height: 118px;
+  min-height: 110px;
   padding-top: 10px;
   padding-right: 28px; /* compensates the overlap of the last card */
 }
 .card {
   flex: none;
-  width: 76px;
-  height: 108px;
+  width: 70px;
+  height: 100px;
   border-radius: 8px;
   background: #fdfdfb;
   color: #15171a;
@@ -157,7 +188,7 @@ h1 { font-size: 18px; margin: 0; white-space: nowrap; }
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 40px;
+  font-size: 36px;
 }
 .card.red { color: #c8102e; }
 .card.back {
@@ -179,36 +210,86 @@ h1 { font-size: 18px; margin: 0; white-space: nowrap; }
 .card .tag.pos { background: var(--good); }
 .card .tag.neg { background: var(--bad); }
 
-.card.deal { animation: dealIn .28s ease-out; }
-.card.flip { animation: flipIn .3s ease-out; }
-@keyframes dealIn {
-  from { transform: translate(40px, -60px) rotate(8deg); opacity: 0; }
-  to { transform: none; opacity: 1; }
+/* Out of the shoe face down, over to the hand, then face up. --dx/--dy lead back to the shoe (see flyCards). */
+.card.fly { z-index: 5; animation: fly var(--fly) var(--delay) both, turn-up var(--fly) var(--delay) both; }
+.card.back.fly { animation: fly var(--fly) var(--delay) both; }
+@keyframes fly {
+  0% { transform: translate(var(--dx), var(--dy)) rotate(-18deg) scale(.5); opacity: 0; animation-timing-function: ease-in; }
+  5% { opacity: 1; }
+  30% {
+    transform: translate(calc(var(--dx) - 34px), calc(var(--dy) + 20px)) rotate(-18deg) scale(.6);
+    animation-timing-function: cubic-bezier(.3, .55, .25, 1);
+  }
+  100% { transform: translate(0, 0) rotate(0deg) scale(1); opacity: 1; }
 }
-@keyframes flipIn {
-  from { transform: rotateY(90deg); }
-  to { transform: none; }
+@keyframes turn-up { 0%, 60% { rotate: y 0deg; } 80% { rotate: y 90deg; } 100% { rotate: y 0deg; } }
+
+/* The dealer's hidden card: one edge lifts, it hesitates, then it goes over */
+.card.turning { z-index: 6; animation: turn-slow var(--flip) var(--delay) both; }
+@keyframes turn-slow {
+  0% { transform: perspective(600px) translateY(0) rotateY(0deg) scale(1); animation-timing-function: ease-out; }
+  26% { transform: perspective(600px) translateY(-7px) rotateY(30deg) scale(1.08); animation-timing-function: ease-in-out; }
+  46% { transform: perspective(600px) translateY(-7px) rotateY(16deg) scale(1.08); animation-timing-function: ease-in; }
+  74% { transform: perspective(600px) translateY(-11px) rotateY(90deg) scale(1.12); animation-timing-function: ease-out; }
+  100% { transform: perspective(600px) translateY(0) rotateY(0deg) scale(1); }
+}
+
+/* A card that is still face down shows its back, and not its count tag */
+.card.fly:not(.back)::after, .card.turning::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 5px solid #fdfdfb;
+  background: repeating-linear-gradient(45deg, #8a2331 0 6px, #9d3341 6px 12px);
+}
+.card.fly:not(.back)::after { animation: back-off-80 var(--fly) var(--delay) both; }
+.card.turning::after { animation: back-off-74 var(--flip) var(--delay) both; }
+.card.fly .tag { animation: tag-on-80 var(--fly) var(--delay) both; }
+.card.turning .tag { animation: tag-on-74 var(--flip) var(--delay) both; }
+@keyframes back-off-80 { 0%, 80% { opacity: 1; } 80.1%, 100% { opacity: 0; } }
+@keyframes back-off-74 { 0%, 74% { opacity: 1; } 74.1%, 100% { opacity: 0; } }
+@keyframes tag-on-80 { 0%, 80% { opacity: 0; } 80.1%, 100% { opacity: 1; } }
+@keyframes tag-on-74 { 0%, 74% { opacity: 0; } 74.1%, 100% { opacity: 1; } }
+
+/* Checking for blackjack: the dealer lifts the far edge twice */
+.card.peek { z-index: 6; transform-origin: 50% 100%; animation: peek var(--peek) var(--delay) both ease-in-out; }
+@keyframes peek {
+  0%, 100% { transform: perspective(420px) translateY(0) rotateX(0deg); }
+  16%, 36% { transform: perspective(420px) translateY(-4px) rotateX(-38deg); box-shadow: 0 14px 18px rgba(0, 0, 0, .5), 0 0 18px 3px rgba(242, 194, 48, .75); }
+  50% { transform: perspective(420px) translateY(0) rotateX(-6deg); }
+  64%, 84% { transform: perspective(420px) translateY(-5px) rotateX(-46deg); box-shadow: 0 16px 20px rgba(0, 0, 0, .5), 0 0 22px 4px rgba(242, 194, 48, .9); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card.fly, .card.fly::after, .card.turning, .card.turning::after, .card.peek { animation: none !important; }
+  .card.fly:not(.back)::after, .card.turning::after { display: none; }
 }
 
 /* ---------- Player hands ---------- */
+/* Your spot: the middle of the half circle */
 .hands {
+  position: absolute;
+  left: 50%;
+  bottom: 42px;
+  translate: -50% 0;
+  width: min(620px, 88%);
   display: flex;
   justify-content: center;
-  gap: 18px;
-  flex-wrap: wrap;
-  margin-top: auto;
 }
+.table.mp .hands { width: min(330px, 50% - 152px); } /* leaves room for the players next to you */
+.hands-row { flex: none; display: inline-flex; gap: 14px; transform-origin: 50% 100%; }
 .hand {
   text-align: center;
-  padding: 8px 10px 10px;
+  padding: 0 8px 6px;
   border-radius: 14px;
   border: 2px solid transparent;
-  min-width: 150px;
+  min-width: 128px;
   transition: border-color .2s, background .2s;
 }
 .hand.active { border-color: var(--gold); background: rgba(0, 0, 0, .15); }
 .hand.dim { opacity: .65; }
-.hand-meta { margin-top: 6px; font-size: 12px; color: #cfe3d8; display: flex; gap: 6px; justify-content: center; align-items: center; }
+.hand-meta { white-space: nowrap; margin-top: 6px; font-size: 12px; color: #cfe3d8; display: flex; gap: 6px; justify-content: center; align-items: center; }
 .result {
   font-weight: 800;
   font-size: 12px;
@@ -355,21 +436,27 @@ button.pchip:active { transform: translateY(0); }
 
 /* ---------- Feedback ---------- */
 .feedback {
-  min-height: 64px;
+  position: absolute; /* between the dealer and you; a long message grows upwards */
+  left: 0;
+  right: 0;
+  bottom: 190px;
+  margin: 0 auto;
+  width: fit-content;
+  max-width: min(430px, 48%);
+  min-height: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
   text-align: center;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 1.4;
-  padding: 8px 14px;
+  padding: 7px 14px;
   border-radius: 12px;
-  margin: 2px auto;
-  max-width: 640px;
 }
-.feedback.ok { background: rgba(47, 191, 113, .18); border: 1px solid rgba(47, 191, 113, .55); }
-.feedback.bad { background: rgba(229, 83, 75, .2); border: 1px solid rgba(229, 83, 75, .65); }
-.feedback.info { background: rgba(0, 0, 0, .22); border: 1px solid rgba(255, 255, 255, .1); }
+.table.mp .feedback { max-width: min(280px, 34%); font-size: 13px; }
+.feedback.ok { background: rgba(16, 84, 50, .94); border: 1px solid rgba(47, 191, 113, .55); }
+.feedback.bad { background: rgba(98, 32, 30, .95); border: 1px solid rgba(229, 83, 75, .65); }
+.feedback.info { background: rgba(6, 30, 18, .82); border: 1px solid rgba(255, 255, 255, .1); }
 .feedback.pop { animation: pop .25s ease-out; }
 .feedback .big { font-weight: 800; margin-right: 6px; }
 @keyframes pop { from { transform: scale(.96); } to { transform: none; } }
@@ -408,9 +495,8 @@ button.pchip:active { transform: translateY(0); }
 
 /* ---------- End-of-shoe / review summary ---------- */
 .summary { display: none; }
-.table.summary-mode .area,
-.table.summary-mode .hands,
-.table.summary-mode .feedback { display: none; }
+.table.summary-mode { background: radial-gradient(ellipse at 50% 25%, var(--felt1), var(--felt2) 75%); }
+.table.summary-mode .felt { display: none; }
 .table.summary-mode .summary { display: block; margin-top: auto; }
 .table.summary-mode .actions { margin-bottom: auto; }
 .summary {
@@ -706,53 +792,79 @@ table.chart th.on { background: #ff3d7f; color: #fff; }
 button:disabled, input:disabled, select:disabled { cursor: not-allowed; }
 .hbtn:disabled, .small-btn:disabled, .toggle input:disabled + span, .field :disabled { opacity: .45; }
 
-/* More to show than in solo play, so everything is tighter and the buttons sit right under your hand */
-.table.mp { gap: 8px; padding-top: 12px; }
-.table.mp .area-label { margin-bottom: 2px; }
-.table.mp > .area .card, .table.mp > .hands .card { width: 66px; height: 94px; }
-.table.mp > .area .cards, .table.mp > .hands .cards { min-height: 104px; }
-.table.mp .card .mid { font-size: 34px; }
-.table.mp .feedback { min-height: 44px; padding: 6px 14px; }
-.table.mp .hands { margin-top: 0; }
-.table.mp .hand { padding: 2px 10px 6px; }
-.table.mp .actions { position: sticky; bottom: 6px; z-index: 5; }
-.table.mp .betbar { order: 1; margin-top: 6px; }
-.table.mp .betbar.locked .tray { display: none; }
-.table.mp .bet-spot { width: 76px; height: 76px; }
-.table.mp .stack { bottom: 12px; }
-
-.seats { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
+/* Five spots in a half circle; yours (3) is .hands above */
 .seat {
-  min-width: 130px;
-  padding: 8px 10px;
+  position: absolute;
+  translate: -50% 0;
+  width: 152px;
+  padding: 5px 4px;
   text-align: center;
   border-radius: 12px;
   border: 2px solid transparent;
-  background: rgba(0, 0, 0, .18);
   transition: border-color .2s;
 }
-.seat.turn { border-color: var(--gold); }
+.spot-1 { left: 11.5%; top: 128px; }
+.spot-2 { left: 25%; top: 290px; }
+.spot-4 { left: 75%; top: 290px; }
+.spot-5 { left: 88.5%; top: 128px; }
+.seat.open {
+  width: 76px;
+  height: 76px;
+  margin-top: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 2px dashed rgba(240, 211, 122, .38);
+  border-radius: 50%;
+  font-size: 11px;
+  color: rgba(255, 255, 255, .5);
+}
+.seat.turn { border-color: var(--gold); background: rgba(0, 0, 0, .22); }
 .seat.away { opacity: .55; }
+
+/* The buttons sit right under the table, and stay in view on small screens */
+.actions { position: sticky; bottom: 6px; z-index: 5; }
+.btn-preview { position: static; }
+
 .seat-name { font-size: 13px; font-weight: 700; }
 .seat-note { margin-top: 4px; font-size: 11px; color: #cfe3d8; font-variant-numeric: tabular-nums; }
 .seat-note .pos { color: #7ee2a8; }
 .seat-note .neg { color: #ff8a80; }
-.seat-hands { display: flex; justify-content: center; gap: 8px; margin-top: 4px; }
+.seat-hands { display: flex; justify-content: center; }
+.seat .hands-row { gap: 4px; }
 .seat-hand { padding: 2px 4px 4px; border-radius: 8px; }
 .seat-hand.active { background: rgba(242, 194, 48, .16); }
 .seat .cards { min-height: 66px; padding: 8px 16px 0 0; }
-.table.mp .seat .card { width: 42px; height: 58px; border-radius: 5px; margin-right: -16px; }
+.seat .card { width: 42px; height: 58px; border-radius: 5px; margin-right: -16px; }
 .seat .card .tl { top: 4px; left: 4px; font-size: 13px; }
 .seat .card .tl span { font-size: 11px; }
-.table.mp .seat .card .mid { font-size: 20px; justify-content: flex-end; align-items: flex-end; padding: 0 4px 2px 0; }
+.seat .card .mid { font-size: 20px; justify-content: flex-end; align-items: flex-end; padding: 0 4px 2px 0; }
 .seat .card .br { display: none; }
 .seat .card .tag { top: -9px; left: 1px; font-size: 9px; padding: 2px 4px; }
 .seat .hand-meta { font-size: 11px; margin-top: 4px; }
 .seat .result { font-size: 10px; padding: 2px 6px; }
-@media (max-width: 560px) {
-  .seats { gap: 6px; }
-  .seat { flex: 1 1 120px; min-width: 0; padding: 6px; }
-  .seat-hands { flex-wrap: wrap; }
+@container (max-width: 760px) {
+  .seat { width: 122px; }
+  .spot-2 { left: 22%; top: 278px; }
+  .spot-4 { left: 78%; top: 278px; }
+  .felt > .area .card, .hands .card { width: 60px; height: 86px; }
+  .felt > .area .cards, .hands .cards { min-height: 96px; }
+  .card .mid { font-size: 30px; }
+  .table.mp .hands { width: min(300px, 39%); }
+}
+@container (max-width: 500px) {
+  .felt { height: 600px; margin-bottom: 92px; }
+  .felt-print { display: none; }
+  .shoe { left: 7%; width: 72px; font-size: 9px; }
+  .shoe-pic { right: 5%; width: 76px; height: 59px; }
+  .felt .feedback, .table.mp .feedback { top: calc(100% + 6px); bottom: auto; max-width: 100%; width: auto; min-height: 80px; font-size: 13px; }
+  .seat { width: 114px; }
+  .seat.open { width: 58px; height: 58px; }
+  .spot-1 { left: 19.5%; top: 150px; }
+  .spot-2 { left: 24%; top: 290px; }
+  .spot-4 { left: 76%; top: 290px; }
+  .spot-5 { left: 80.5%; top: 150px; }
+  .hands, .table.mp .hands { width: 88%; }
 }
 
 .lobby { width: min(560px, 96vw); }

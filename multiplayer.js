@@ -9,7 +9,7 @@
    Each player's page copies what the host sends into `state` and `money`, so
    grading, tips, the count and the chart work as they do in solo play.
    ========================================================================= */
-const MP_VERSION = 1; // raise when messages change, so old pages are told to refresh
+const MP_VERSION = 2; // raise when messages change, so old pages are told to refresh
 const PEER_PREFIX = 'bj-trainer-';
 // Browsers that can't reach each other directly go through this relay (free account at metered.ca).
 // Any page visitor can read this login, so it must only ever be a relay credential, never the account's secret key.
@@ -42,7 +42,7 @@ const randomText = (chars, n) => [...crypto.getRandomValues(new Uint32Array(n))]
    in the page, so only known values get through.
    ========================================================================= */
 const RESULT_TEXTS = ['Blackjack!', 'Win', 'Lose', 'Push', 'Bust', 'Surrendered', 'Dealer BJ'];
-const VIEW_PHASES = ['betting', 'insurance', 'player', 'dealer'];
+const VIEW_PHASES = ['betting', 'dealing', 'insurance', 'checking', 'player', 'dealer'];
 const toNum = (v, lo = 0, hi = 1e12) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0);
 const toInt = (v, lo, hi) => Math.round(toNum(v, lo, hi));
 const toList = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
@@ -115,7 +115,8 @@ function enterTable(link) {
     decided: false, // made a (graded) decision this round
     offline: false,
     deadline: 0,
-    cards: new Map(), // card id -> card object, so only new cards get the deal animation
+    cards: new Map(), // card id -> card object, so only new cards come out of the shoe
+    turningTill: 0, // the hole card is turning over until then
     play(action) {
       mp.acted = state.mpTurn;
       mp.decided = true;
@@ -131,7 +132,7 @@ function enterTable(link) {
     phase: 'idle', dealer: [], hands: [], active: -1, holeHidden: true, insuranceBet: 0, retrying: false,
     lastCells: [], pendingReshuffle: false, shoeLog: freshShoeLog(), review: null, roundBet: 0, roundMoney: 0,
     round: state.round + 1, // stops a solo dealer turn in progress
-    mpTurn: 0,
+    mpTurn: 0, check: '',
   });
   countCheckMsg = { cls: '', text: '' };
   setFeedback('info', '<span class="muted">Place your bet to start. The cards come out when everyone is ready.</span>');
@@ -158,7 +159,8 @@ function exitTable(msg) {
   syncSettingsUI();
   renderChart();
   renderMp();
-  if (state.phase === 'dealer') dealerTurn();
+  if (state.holeHidden && state.dealer[1]) delete state.dealer[1]._flip; // was cut off halfway
+  if (state.phase === 'dealer') state.next();
   else render();
   if (msg) toast(msg);
 }
@@ -193,17 +195,26 @@ function applyView(v) {
     if (!mp.cards.has(c.id)) mp.cards.set(c.id, c);
     return mp.cards.get(c.id);
   };
-  const flipped = prev && !newRound && prev.holeHidden && !v.holeHidden;
   state.dealer = v.dealer.map(keep);
-  if (flipped && state.dealer[1]) Object.assign(state.dealer[1], { _seen: true, _flip: true });
   v.seats.forEach((s) => s.hands.forEach((h) => { h.cards = h.cards.map(keep); }));
+  if (!prev) tableCards().forEach((c) => { c._in = -Infinity; }); // just sat down: the cards are already out
+  const now = performance.now();
+  if (prev && !newRound && prev.holeHidden && !v.holeHidden && state.dealer[1]) {
+    Object.assign(state.dealer[1], { _in: -Infinity, _flip: now });
+    mp.turningTill = now + MOTION.flip;
+    setTimeout(holeTurned, MOTION.flip, mp);
+  }
+  const turning = now < mp.turningTill;
+  if (v.phase === 'checking' && prev?.phase !== 'checking') Object.assign(state, { check: 'checking', checkAt: now });
+  else if (v.phase !== 'checking' && state.check === 'checking') state.check = v.holeHidden ? 'clear' : '';
+  else if (newRound) state.check = '';
 
   const free = v.turnId !== mp.acted;
   const asked = v.phase === 'insurance' && me.playing && me.insured === null && free;
   const myTurn = v.phase === 'player' && !!v.turn && v.turn.num === me.num && free && !!me.hands[v.turn.hand];
   Object.assign(state, {
     phase: v.phase === 'betting' ? (v.round ? 'done' : 'idle') : asked ? 'insurance' : myTurn ? 'player' : 'dealer',
-    holeHidden: v.holeHidden,
+    holeHidden: v.holeHidden || turning,
     hands: me.hands,
     active: myTurn ? v.turn.hand : -1,
     insuranceBet: me.insurance,
@@ -211,7 +222,7 @@ function applyView(v) {
     roundMoney: me.won,
     shoe: new Array(v.cardsLeft), // how many are left; only the host knows which
     shoeTotal: v.shoeTotal,
-    rc: v.rc,
+    rc: v.rc - (turning ? hiLo(state.dealer[1]) : 0),
     mpTurn: v.turnId,
   });
   money.bank = me.bank;
@@ -223,7 +234,7 @@ function applyView(v) {
       stats.hands++;
       state.shoeLog.hands++;
       save();
-      setFeedback('info', '<span class="muted">Cards are out.</span>');
+      setFeedback('info', '<span class="muted">Good luck.</span>');
     } else setFeedback('info', '<span class="muted">You’re sitting this round out. Bet in time for the next one.</span>');
   }
   if (asked && newTurn) {
@@ -242,6 +253,15 @@ function applyView(v) {
   }
   if (canBet()) fitBet(); // also after a loss or a rebuy
   if (v.notice.text && v.notice.id !== prev?.notice.id && prev) toast(v.notice.text);
+  render();
+}
+
+// The hole card counts, and shows in the total, once it has turned over
+function holeTurned(table) {
+  if (mp !== table || mp.view.holeHidden) return;
+  mp.turningTill = 0;
+  state.holeHidden = false;
+  state.rc = mp.view.rc;
   render();
 }
 
@@ -300,57 +320,72 @@ function mpStatus() {
       if (v.turn.num === v.you) return '<b>Your turn</b>';
       return `${names(v.seats.filter((s) => s.num === v.turn.num))}’s turn`;
     }
+    case 'dealing': return 'Dealing…';
+    case 'checking': return 'The dealer is checking for blackjack';
     default: return 'Dealer’s turn';
   }
 }
 
 function seatNote(s, v) {
   if (!s.online) return 'Disconnected';
-  if (v.phase === 'betting') return s.ready ? '<b class="pos">✓ Ready</b>' : 'Not ready';
+  if (v.phase === 'betting') return s.ready ? '<b class="pos">✓ Ready</b>' : s.hands.length ? '' : 'Not ready';
   if (!s.playing) return 'Next round';
   if (v.phase === 'insurance') return s.insured === null ? 'Insurance?' : 'Decided';
   return '';
 }
 
-function seatHTML(s, v) {
+function seatHTML(s, v, spot) {
   const turn = v.phase === 'player' && v.turn.num === s.num;
   const hands = s.hands.map((h, i) => {
     const res = h.result ? `<span class="result ${h.result}">${h.resultText}</span>` : '';
     return `<div class="seat-hand ${turn && i === v.turn.hand ? 'active' : ''}">
       <div class="cards">${h.cards.map((c) => cardHTML(c)).join('')}</div>
-      <div class="hand-meta"><span class="total">${totalLabel(h.cards)}</span>${h.doubled ? '<span>2×</span>' : ''}${res}</div>
+      <div class="hand-meta">${totalTag(h.cards)}${h.doubled ? '<span>2×</span>' : ''}${res}</div>
     </div>`;
   }).join('');
   const bits = [seatNote(s, v)];
   if (settings.chips) {
-    if (s.bet) bits.push(`bet ${fmtMoney(s.bet * Math.max(1, sum(s.hands.map((h) => h.bet))))}`);
+    if (s.bet && v.phase !== 'betting') bits.push(`bet ${fmtMoney(s.bet * Math.max(1, sum(s.hands.map((h) => h.bet))))}`);
     if (v.phase === 'betting' && s.bet) bits.push(`<b class="${s.won > 0 ? 'pos' : s.won < 0 ? 'neg' : ''}">${fmtMoney(s.won, true)}</b>`);
     bits.push(`bank ${fmtMoney(s.bank)}`);
   }
-  return `<div class="seat ${turn ? 'turn' : ''} ${s.online ? '' : 'away'}">
+  return `<div class="seat spot-${spot} ${turn ? 'turn' : ''} ${s.online ? '' : 'away'}">
     <div class="seat-name">${esc(s.name)}</div>
-    ${hands ? `<div class="seat-hands">${hands}</div>` : ''}
+    ${hands ? `<div class="seat-hands"><div class="hands-row">${hands}</div></div>` : ''}
     <div class="seat-note">${bits.filter(Boolean).join(' · ')}</div>
   </div>`;
 }
 
+// Five spots in a half circle, 1 to 5 from left to right. You always sit in the middle (3); play goes
+// clockwise as the dealer sees it, so whoever is after you sits on your left.
+function renderSeats() {
+  const v = mp && mp.view;
+  const spots = {};
+  if (v) {
+    const i = v.seats.findIndex((s) => s.num === v.you);
+    const others = [...v.seats.slice(i + 1), ...v.seats.slice(0, i)];
+    const order = [[], [2], [2, 4], [2, 1, 4], [2, 1, 5, 4]][others.length] || [];
+    others.forEach((s, k) => { spots[order[k]] = seatHTML(s, v, order[k]); });
+  }
+  $('seats').innerHTML = [1, 2, 4, 5].map((n) => spots[n]
+    || `<div class="seat open spot-${n}">${v ? 'Open seat' : ''}</div>`).join('');
+}
+
 function renderMp() {
   const bar = $('mpBar');
-  const seats = $('seats');
   $('btnFriends').classList.toggle('on', !!mp);
   $('table').classList.toggle('mp', !!mp);
   bar.hidden = !mp;
-  if (!mp) { seats.hidden = true; bar.innerHTML = seats.innerHTML = ''; return; }
-  const v = mp.view;
-  bar.innerHTML = `
+  renderSeats();
+  if (!mp) return;
+  setHTML(bar, `
     <span class="mp-code">Table <b>${mp.code}</b></span>
-    <span class="mp-status">${mpStatus()} <span class="mp-clock" id="mpClock"></span></span>
-    <span class="mp-count">${v ? v.seats.length : 1}/${MAX_SEATS} players</span>
+    <span class="mp-status"><span id="mpStatus"></span> <span class="mp-clock" id="mpClock"></span></span>
+    <span class="mp-count" id="mpCount"></span>
     <button class="bet-ctl" data-act="mp-invite">${canShareLink ? 'Copy invite link' : 'Copy code'}</button>
-    <button class="bet-ctl" data-act="mp-leave">Leave</button>`;
-  const others = v ? v.seats.filter((s) => s.num !== v.you) : [];
-  seats.hidden = !others.length;
-  seats.innerHTML = others.map((s) => seatHTML(s, v)).join('');
+    <button class="bet-ctl" data-act="mp-leave">Leave</button>`);
+  $('mpStatus').innerHTML = mpStatus();
+  $('mpCount').textContent = `${mp.view ? mp.view.seats.length : 1}/${MAX_SEATS} players`;
   tickClock();
 }
 
@@ -663,6 +698,7 @@ function lobbyName() {
 const cleanCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LENGTH);
 
 function initMultiplayer() {
+  renderMp();
   try { $('mpName').value = localStorage.getItem(NAME_KEY) || ''; } catch { /* ignore */ }
   $('btnFriends').addEventListener('click', openLobby);
   $('mpCode').addEventListener('input', (e) => { e.target.value = cleanCode(e.target.value); });

@@ -405,6 +405,9 @@ const state = {
   review: null, // { items, i, answered, results } while going through mistakes
   roundBet: 0, // cents per base bet this round; 0 = not playing for chips
   roundMoney: 0, // cents won/lost this round
+  check: '', // '' | checking (dealer looks for blackjack) | clear (looked, there is none)
+  checkAt: 0,
+  next: null, // runs the timed step in progress; restarts it after a visit to a multiplayer table
 };
 
 function freshShoeLog() {
@@ -455,7 +458,6 @@ function draw(visible = true) {
 function revealHole() {
   if (!state.holeHidden) return;
   state.holeHidden = false;
-  state.dealer[1]._flip = true;
   state.rc += hiLo(state.dealer[1]);
 }
 
@@ -626,7 +628,12 @@ function snapshot(hand, avail, extra = {}) {
 /* =========================================================================
    Game flow
    ========================================================================= */
-const sleep = (ms) => new Promise((r) => setTimeout(r, settings.fast ? 0 : ms));
+// Gives the table `ms` to move. False if the game was restarted, or left for another table, meanwhile.
+async function pause(ms) {
+  const { round } = state;
+  if (!settings.fast) await new Promise((r) => setTimeout(r, ms));
+  return state.round === round;
+}
 const cur = () => state.hands[state.active];
 const isBlackjack = (h) => h.cards.length === 2 && !h.isSplit && evaluate(h.cards).total === 21;
 
@@ -647,6 +654,7 @@ function deal() {
   state.holeHidden = true;
   state.insuranceBet = 0;
   state.retrying = false;
+  state.check = '';
   countCheckMsg = { cls: '', text: '' };
   stats.hands++;
   state.shoeLog.hands++;
@@ -657,16 +665,20 @@ function deal() {
   h.cards.push(draw());
   state.dealer.push(draw(false)); // hole card isn't counted until revealed
 
-  setFeedback('info', '<span class="muted">Your move.</span>');
+  setFeedback('info', '<span class="muted">Good luck.</span>');
+  startHand();
+}
 
-  if (state.dealer[0].rank === 'A' && settings.insurance) {
-    state.phase = 'insurance';
-    const even = isBlackjack(h);
-    setFeedback('info', even ? 'Dealer shows an Ace. <b>Even money?</b>' : 'Dealer shows an Ace. <b>Insurance?</b>');
-    render();
-    return;
-  }
-  afterInsurance();
+// Waits for the cards to land, then asks for the first decision
+async function startHand() {
+  state.phase = 'dealer'; // nothing to press yet
+  state.next = startHand;
+  render();
+  if (!(await pause(landsIn(tableCards())))) return;
+  if (state.dealer[0].rank !== 'A' || !settings.insurance) { afterInsurance(); return; }
+  state.phase = 'insurance';
+  setFeedback('info', `Dealer shows an Ace. <b>${isBlackjack(state.hands[0]) ? 'Even money?' : 'Insurance?'}</b>`);
+  render();
 }
 
 const insuranceAdvice = (even) => ({
@@ -689,17 +701,26 @@ function decideInsurance(take) {
   afterInsurance(true);
 }
 
-function afterInsurance(keepFeedback = false) {
-  const up = state.dealer[0];
+async function afterInsurance(keepFeedback = false) {
   const h = state.hands[0];
   const dealerBJ = evaluate(state.dealer).total === 21;
   const playerBJ = isBlackjack(h);
   let units = 0;
 
+  state.phase = 'dealer';
+  state.next = () => afterInsurance(keepFeedback);
+  if (mayHaveBlackjack(state.dealer[0])) {
+    state.check = 'checking';
+    state.checkAt = performance.now();
+    render();
+    if (!(await pause(MOTION.peek))) return;
+    state.check = dealerBJ ? '' : 'clear';
+  }
+  if ((dealerBJ || playerBJ) && !(await flipHole())) return;
+
   if (state.insuranceBet) units += dealerBJ ? state.insuranceBet * 2 : -state.insuranceBet;
 
-  if ((up.rank === 'A' || isTen(up)) && dealerBJ) {
-    revealHole();
+  if (dealerBJ) {
     h.done = true;
     h.result = playerBJ ? 'push' : 'lose';
     h.resultText = playerBJ ? 'Push' : 'Dealer BJ';
@@ -708,7 +729,6 @@ function afterInsurance(keepFeedback = false) {
     return;
   }
   if (playerBJ) {
-    revealHole();
     h.done = true;
     h.result = 'win';
     h.resultText = 'Blackjack!';
@@ -719,6 +739,7 @@ function afterInsurance(keepFeedback = false) {
   addUnits(units);
   state.insuranceBet = 0; // settled (lost) above, so it's no longer on the table
   state.phase = 'player';
+  if (!keepFeedback) setFeedback('info', '<span class="muted">Your move.</span>');
   render();
 }
 
@@ -808,32 +829,37 @@ function advance() {
   else render();
 }
 
-async function dealerTurn() {
-  const round = state.round;
-  const cancelled = () => state.round !== round;
-  state.phase = 'dealer';
-  state.active = -1;
+const mayHaveBlackjack = (up) => up.rank === 'A' || isTen(up);
+
+// Turns the hole card over slowly. It counts, and shows in the total, once it has landed.
+async function flipHole() {
+  if (!state.holeHidden) return true;
+  state.dealer[1]._flip = performance.now();
   render();
-  await sleep(350);
-  if (cancelled()) return;
+  if (!(await pause(MOTION.flip))) return false;
   revealHole();
   render();
+  return true;
+}
+
+async function dealerTurn() {
+  state.phase = 'dealer';
+  state.active = -1;
+  state.next = dealerTurn;
+  render();
+  if (!(await pause(landsIn(tableCards()) + MOTION.rest))) return;
+  if (!(await flipHole())) return;
 
   const live = state.hands.some((h) => !h.surrendered && evaluate(h.cards).total <= 21);
-  if (live) {
-    while (true) {
-      const { total, soft } = evaluate(state.dealer);
-      if (total < 17 || (total === 17 && soft && settings.h17)) {
-        await sleep(500);
-        if (cancelled()) return;
-        state.dealer.push(draw());
-        render();
-      } else break;
-    }
+  while (live) {
+    const { total, soft } = evaluate(state.dealer);
+    if (total > 17 || (total === 17 && !(soft && settings.h17))) break;
+    if (!(await pause(MOTION.rest))) return;
+    state.dealer.push(draw());
+    render();
+    if (!(await pause(landsIn(state.dealer)))) return;
   }
-  await sleep(250);
-  if (cancelled()) return;
-  resolve();
+  if (await pause(MOTION.rest)) resolve();
 }
 
 function restartGame() {
@@ -842,7 +868,7 @@ function restartGame() {
   state.round++;
   Object.assign(state, {
     phase: 'idle', dealer: [], hands: [], active: 0, holeHidden: true,
-    insuranceBet: 0, retrying: false, lastCells: [], review: null,
+    insuranceBet: 0, retrying: false, lastCells: [], review: null, check: '',
   });
   stats = freshStats();
   resetBankroll();
@@ -902,7 +928,7 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const shortDesc = (desc) => desc.replace(/:.*$/, '');
 
 function showShoeEnd() {
-  Object.assign(state, { phase: 'shoeEnd', dealer: [], hands: [], active: -1, review: null, lastCells: [] });
+  Object.assign(state, { phase: 'shoeEnd', dealer: [], hands: [], active: -1, review: null, lastCells: [], check: '' });
   renderChart();
   render();
 }
@@ -1005,18 +1031,95 @@ function command(a) {
    ========================================================================= */
 const $ = (id) => document.getElementById(id);
 
-function cardHTML(c, hidden = false) {
+// For parts with buttons: leaves them alone unless something changed, so a redraw can't swallow a click
+function setHTML(el, html) {
+  if (el.drawn === html) return;
+  el.drawn = html;
+  el.innerHTML = html;
+}
+
+/* ---------- Card motion ----------
+   Each card remembers when it leaves the shoe (_in) and when it turns over (_flip). Drawing the table again
+   halfway picks the animation up at the same point, so nothing restarts or gets cut off.
+   Times are in milliseconds; styles.css gets them from here. */
+const MOTION = {
+  gap: 170, // between two cards leaving the shoe
+  fly: 520, // from the shoe to the hand
+  flip: 750, // the dealer's hidden card turning over
+  peek: 1500, // the dealer checking for blackjack
+  rest: 250, // a beat between the dealer's steps
+};
+const moving = () => !!mp || !settings.fast; // a multiplayer table runs at the host's pace
+const until = (t) => Math.round(t - performance.now());
+const landsIn = (cards) => Math.max(0, ...cards.map((c) => until(c._in + MOTION.fly)));
+const tableHands = () => (mp && mp.view ? mp.view.seats.flatMap((s) => s.hands) : state.hands);
+const tableCards = () => [...tableHands().flatMap((h) => h.cards), ...state.dealer];
+
+// Gives new cards their turn to leave the shoe, in dealing order: one each, the dealer last, then again
+let shoeFree = 0;
+function sendCards() {
+  const places = [...tableHands().map((h) => h.cards), state.dealer];
+  const most = Math.max(...places.map((cards) => cards.length));
+  for (let i = 0; i < most; i++) {
+    for (const cards of places) {
+      const c = cards[i];
+      if (!c || c._in !== undefined) continue;
+      c._in = moving() ? Math.max(performance.now(), shoeFree) : -Infinity;
+      if (moving() && state.phase !== 'review') shoeFree = c._in + MOTION.gap;
+    }
+  }
+}
+
+// Starts the flights once the cards are in place and their distance from the shoe is known
+function flyCards() {
+  const cards = [...document.querySelectorAll('#table [data-fly]')];
+  if (!cards.length) return;
+  const mouth = $('shoeMouth').getBoundingClientRect();
+  const paths = cards.map((el) => {
+    const r = el.getBoundingClientRect();
+    const scale = r.width / el.offsetWidth || 1;
+    return [(mouth.x - r.x - r.width / 2) / scale, (mouth.y - r.y - r.height / 2) / scale];
+  });
+  cards.forEach((el, i) => {
+    el.style.setProperty('--dx', `${paths[i][0]}px`);
+    el.style.setProperty('--dy', `${paths[i][1]}px`);
+    el.style.setProperty('--delay', `${el.dataset.fly}ms`);
+    el.classList.add('fly');
+  });
+}
+
+// Shrinks a row that has outgrown its spot (splits, lots of hits)
+function fitRow(row) {
+  if (!row || !row.offsetWidth) return;
+  const k = Math.min(1, row.parentElement.clientWidth / row.offsetWidth);
+  row.style.transform = k < 1 ? `scale(${k})` : '';
+}
+
+// The total waits for the cards, so it doesn't give them away
+function totalTag(cards) {
+  const ms = landsIn(cards);
+  return `<span class="total${ms ? ' late' : ''}" style="--delay:${ms}ms">${totalLabel(cards)}</span>`;
+}
+
+function cardHTML(c, hidden = false, checking = false) {
   let cls = 'card';
-  if (!c._seen) { cls += ' deal'; c._seen = true; }
-  if (hidden) return `<div class="${cls} back"></div>`;
-  if (c._flip) { cls += ' flip'; c._flip = false; }
+  let attrs = '';
+  if (until(c._in + MOTION.fly) > 0) attrs = `data-fly="${until(c._in)}"`;
+  if (hidden && c._flip !== undefined) {
+    hidden = false;
+    if (until(c._flip + MOTION.flip) > 0) { cls += ' turning'; attrs = `style="--delay:${until(c._flip)}ms"`; }
+  }
+  if (hidden) {
+    if (checking) { cls += ' peek'; attrs = `style="--delay:${until(state.checkAt)}ms"`; }
+    return `<div class="${cls} back" ${attrs}></div>`;
+  }
   if (c.suit === '♥' || c.suit === '♦') cls += ' red';
   let tag = '';
   if (settings.showCount && settings.showTags) {
     const v = hiLo(c) * settings.countSign;
     tag = `<div class="tag ${v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v > 0 ? '+1' : v < 0 ? '−1' : '0'}</div>`;
   }
-  return `<div class="${cls}">${tag}
+  return `<div class="${cls}" ${attrs}>${tag}
     <div class="tl">${c.rank}<span>${c.suit}</span></div>
     <div class="mid">${c.suit}</div>
     <div class="br">${c.rank}<span>${c.suit}</span></div></div>`;
@@ -1034,27 +1137,37 @@ function fmtUnits(u) {
 }
 const fmtCount = (v) => (v > 0 ? `+${v}` : `${v}`);
 
+const DEALER_NOTES = {
+  checking: '<span class="dealer-note checking">Checking for blackjack<i>.</i><i>.</i><i>.</i></span>',
+  clear: '<span class="dealer-note clear">No blackjack</span>',
+};
+
 function render() {
+  sendCards();
+
   // Dealer
-  $('dealerCards').innerHTML = state.dealer.map((c, i) => cardHTML(c, i === 1 && state.holeHidden)).join('');
-  $('dealerTotal').textContent = state.dealer.length
-    ? state.holeHidden ? totalLabel([state.dealer[0]]) : totalLabel(state.dealer)
-    : '';
+  $('dealerCards').innerHTML = state.dealer.map((c, i) => cardHTML(c, i === 1 && state.holeHidden, state.check === 'checking')).join('');
+  $('dealerTotal').innerHTML = state.dealer.length ? totalTag(state.holeHidden ? [state.dealer[0]] : state.dealer) : '';
+  const note = $('dealerNote');
+  if (note.dataset.check !== state.check) { // only when it changes, so its animation runs once
+    note.dataset.check = state.check;
+    note.innerHTML = DEALER_NOTES[state.check] || '';
+  }
 
   // Player hands
   const multi = state.hands.length > 1;
   const cash = state.roundBet && (IN_ROUND.includes(state.phase) || state.phase === 'done');
-  $('playerHands').innerHTML = state.hands.map((h, i) => {
+  $('playerHands').innerHTML = `<div class="hands-row">${state.hands.map((h, i) => {
     const active = state.phase === 'player' && i === state.active;
-    const cls = ['hand', active && multi ? 'active' : '', state.phase === 'player' && multi && !active ? 'dim' : ''].join(' ');
+    const cls = ['hand', active && (multi || mp) ? 'active' : '', state.phase === 'player' && multi && !active ? 'dim' : ''].join(' ');
     const betTag = cash ? `<span class="bet-tag">${fmtMoney(h.bet * state.roundBet)}${h.doubled ? ' · 2×' : ''}</span>` : '';
     const tags = [h.doubled && !cash ? '2× bet' : '', h.label || ''].filter(Boolean).map((t) => `<span>${t}</span>`).join('');
     const res = h.result ? `<span class="result ${h.result}">${h.resultText}</span>` : '';
     return `<div class="${cls}">
       <div class="cards">${h.cards.map((c) => cardHTML(c)).join('')}</div>
-      <div class="hand-meta"><span class="total">${totalLabel(h.cards)}</span>${betTag}${tags}${res}</div>
+      <div class="hand-meta">${totalTag(h.cards)}${betTag}${tags}${res}</div>
     </div>`;
-  }).join('');
+  }).join('')}</div>`;
 
   renderBet();
   renderSummary();
@@ -1064,6 +1177,9 @@ function render() {
   renderShoe();
   if (mp) renderMp();
   if ($('chartOverlay').classList.contains('open')) renderChart(); // keep its best move current
+
+  document.querySelectorAll('#dealerCards, .hands-row').forEach(fitRow);
+  flyCards();
 }
 
 const insuranceButtons = (canTake = true) => `
@@ -1074,7 +1190,7 @@ function renderBet() {
   const el = $('betArea');
   const show = settings.chips && !END_PHASES.includes(state.phase);
   el.hidden = !show;
-  if (!show) { el.innerHTML = ''; return; }
+  if (!show) return;
 
   const set = chipSet();
   const betting = canBet();
@@ -1119,7 +1235,7 @@ function renderBet() {
     + ctl('betx2', '×2', !betting || empty || total * 2 > cap)
     + ctl('betmin', 'Min', !betting);
 
-  el.innerHTML = `
+  setHTML(el, `
     <div class="bet-info left">
       <div><span>Bankroll</span><b>${fmtMoney(money.bank)}</b></div>
       <div><span>Session</span><b class="${sign(session)}">${fmtMoney(session, true)}</b></div>
@@ -1133,7 +1249,7 @@ function renderBet() {
       <div><span>Table</span><b>${fmtMoney(set.min)}–${fmtMoney(set.max)}</b></div>
       ${result}
     </div>
-    <div class="tray">${tray}<div class="tray-ctls">${ctls}</div></div>`;
+    <div class="tray">${tray}<div class="tray-ctls">${ctls}</div></div>`);
 }
 
 function playButtons(a, showR) {
@@ -1144,43 +1260,41 @@ function playButtons(a, showR) {
   return custom + (showR ? `<button class="btn surrender" data-act="R" ${a.R ? '' : 'disabled'}>Surrender <kbd>R</kbd></button>` : '');
 }
 
-function renderActions() {
-  const el = $('actions');
+const renderActions = () => setHTML($('actions'), actionsHTML());
+
+function actionsHTML() {
   const btn = (act, cls, label, key) => `<button class="btn ${cls}" data-act="${act}">${label} <kbd>${key}</kbd></button>`;
   switch (state.phase) {
-    case 'insurance': el.innerHTML = insuranceButtons(canAfford(0.5)); return;
-    case 'player': el.innerHTML = playButtons(available(cur()), settings.surrender); return;
-    case 'dealer': el.innerHTML = ''; return;
+    case 'insurance': return insuranceButtons(canAfford(0.5));
+    case 'player': return playButtons(available(cur()), settings.surrender);
+    case 'dealer': return '';
     case 'review': {
       const r = state.review;
       const m = r.items[r.i];
       const last = r.i === r.items.length - 1;
-      el.innerHTML = (r.answered === null
+      return (r.answered === null
         ? (m.kind === 'insurance' ? insuranceButtons() : playButtons(m.avail, m.showR))
         : btn('next', 'deal', last ? 'Finish review' : 'Next mistake', 'Space'))
         + btn('exit', 'ghost', 'Exit review', 'Esc');
-      return;
     }
     case 'shoeEnd': {
       const n = state.shoeLog.mistakes.length;
-      el.innerHTML = (n ? btn('review', 'review', `Review ${plural(n, 'mistake')}`, 'R') : '')
+      return (n ? btn('review', 'review', `Review ${plural(n, 'mistake')}`, 'R') : '')
         + btn('newshoe', 'deal', 'New shoe', 'Space');
-      return;
     }
     case 'reviewDone': {
       const n = missedInReview().length;
-      el.innerHTML = (n ? btn('retry', 'review', `Retry ${plural(n, 'missed hand')}`, 'R') : '')
+      return (n ? btn('retry', 'review', `Retry ${plural(n, 'missed hand')}`, 'R') : '')
         + btn('newshoe', 'deal', 'New shoe', 'Space');
-      return;
     }
     default: {
-      if (busted()) { el.innerHTML = btn('rebuy', 'deal', `Rebuy ${fmtMoney(startBank())}`, 'Space'); return; }
-      if (mp) { el.innerHTML = mpBetActions(btn); return; }
+      if (busted()) return btn('rebuy', 'deal', `Rebuy ${fmtMoney(startBank())}`, 'Space');
+      if (mp) return mpBetActions(btn);
       const finished = state.phase === 'done' && shoeOver();
       const label = finished ? 'Shoe finished — see results'
         : state.phase === 'idle' ? 'Deal' : 'Deal next hand';
       const amt = settings.chips && !finished && betTotal() ? ` · ${fmtMoney(betTotal())}` : '';
-      el.innerHTML = btn('deal', 'deal', label + amt, 'Space');
+      return btn('deal', 'deal', label + amt, 'Space');
     }
   }
 }
@@ -1327,6 +1441,7 @@ function renderShoe() {
   const left = state.shoe.length;
   $('shoeFill').style.width = `${(left / total) * 100}%`;
   $('shoeCut').style.left = `${100 - settings.penetration}%`;
+  $('printRules').textContent = `DEALER ${settings.h17 ? 'MUST HIT SOFT 17' : 'MUST STAND ON ALL 17s'}${settings.insurance ? '  ·  INSURANCE PAYS 2 TO 1' : ''}`;
   const reviewing = state.phase === 'review'
     ? ` · reviewing mistake ${state.review.i + 1} of ${state.review.items.length}` : '';
   $('shoeText').textContent = END_PHASES.includes(state.phase)
@@ -1620,6 +1735,7 @@ function toggleChart() {
 
 function init() {
   load();
+  Object.entries(MOTION).forEach(([k, ms]) => document.documentElement.style.setProperty(`--${k}`, `${ms}ms`));
   startShoe();
   syncSettingsUI();
   bindSettings();
