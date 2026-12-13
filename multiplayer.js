@@ -11,6 +11,19 @@
    ========================================================================= */
 const MP_VERSION = 1; // raise when messages change, so old pages are told to refresh
 const PEER_PREFIX = 'bj-trainer-';
+// Browsers that can't reach each other directly go through this relay (free account at metered.ca).
+// Any page visitor can read this login, so it must only ever be a relay credential, never the account's secret key.
+const RELAY = { username: '45cfcead6714ca2b8dd266dc', credential: 'dySIlnbnhv7eX+21' };
+const PEER_OPTIONS = {
+  config: {
+    iceServers: [
+      { urls: 'stun:stun.relay.metered.ca:80' },
+      { urls: 'turn:na.relay.metered.ca:80', ...RELAY },
+      { urls: 'turn:na.relay.metered.ca:80?transport=tcp', ...RELAY },
+      { urls: 'turns:na.relay.metered.ca:443?transport=tcp', ...RELAY }, // looks like normal HTTPS, for strict networks
+    ],
+  },
+};
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I/L
 const CODE_LENGTH = 5;
 const HOST = 'host';
@@ -357,7 +370,7 @@ function createTable(name) {
   lobbyMsg('Opening a table…', true);
   const code = randomText(CODE_CHARS, CODE_LENGTH);
   const rules = readRules(settings);
-  const peer = new Peer(PEER_PREFIX + code);
+  const peer = new Peer(PEER_PREFIX + code, PEER_OPTIONS);
   const conns = new Map(); // seat token -> connection
   let table = null;
   let pinger = null;
@@ -550,7 +563,7 @@ function joinTable(code, name) {
   };
 
   const dial = () => {
-    const p = peer = new Peer();
+    const p = peer = new Peer(PEER_OPTIONS);
     const mine = (fn) => (...args) => { if (p === peer) fn(...args); };
     timer = setTimeout(mine(lost), CONNECT_WITHIN);
     p.on('open', mine(() => {
