@@ -17,4 +17,5 @@ app.js: solo game, strategy, rendering
 table.js: the shared table (shoe, seats, turns, payouts), runs only for the host
 multiplayer.js: lobby, connections, showing the shared table
 img/: the table and the card shoe
+sounds/: a card leaving the shoe, the dealer checking for blackjack
 lib/peerjs.min.js: PeerJS 1.5.5, connects the browsers (MIT license)

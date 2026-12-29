@@ -106,8 +106,8 @@ h1 { font-size: 18px; margin: 0; white-space: nowrap; }
 .shoe-bar { position: relative; height: 8px; margin-bottom: 6px; background: rgba(0, 0, 0, .35); border-radius: 4px; }
 .shoe-fill { height: 100%; background: #9fd8b8; border-radius: 4px; transition: width .3s; }
 .shoe-cut { position: absolute; top: -3px; width: 3px; height: 14px; background: var(--bad); border-radius: 2px; }
-.shoe-pic { position: absolute; right: 6%; top: 30px; width: 122px; height: 94px; background: url(img/shoe.svg) center / contain no-repeat; }
-#shoeMouth { position: absolute; left: 24%; top: 61%; } /* where the cards come out */
+.shoe-pic { position: absolute; right: 6%; top: 26px; width: 118px; height: 99px; background: url(img/shoe.svg) center / contain no-repeat; }
+#shoeMouth { position: absolute; left: 10.5%; top: 75.5%; } /* where the cards come out */
 
 .felt .area { position: absolute; top: 32px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; }
 #dealerNote { position: absolute; top: 100%; margin-top: 6px; }
@@ -856,7 +856,7 @@ button:disabled, input:disabled, select:disabled { cursor: not-allowed; }
   .felt { height: 600px; margin-bottom: 92px; }
   .felt-print { display: none; }
   .shoe { left: 7%; width: 72px; font-size: 9px; }
-  .shoe-pic { right: 5%; width: 76px; height: 59px; }
+  .shoe-pic { right: 5%; width: 72px; height: 60px; }
   .felt .feedback, .table.mp .feedback { top: calc(100% + 6px); bottom: auto; max-width: 100%; width: auto; min-height: 80px; font-size: 13px; }
   .seat { width: 114px; }
   .seat.open { width: 58px; height: 58px; }

@@ -120,6 +120,7 @@ const DEFAULT_SETTINGS = {
   stopOnMistake: false,
   showTips: true, // off = play for fun: no right/wrong shown, but mistakes are still logged for the shoe review
   fast: false,
+  sound: true, // cards leaving the shoe, the dealer checking for blackjack
   chips: false, // bet real (practice) money with a chip tray
   chipSet: 'low',
   chipBank: null, // starting bankroll in cents; null = the chip set's suggested amount
@@ -1055,19 +1056,75 @@ const landsIn = (cards) => Math.max(0, ...cards.map((c) => until(c._in + MOTION.
 const tableHands = () => (mp && mp.view ? mp.view.seats.flatMap((s) => s.hands) : state.hands);
 const tableCards = () => [...tableHands().flatMap((h) => h.cards), ...state.dealer];
 
+/* Sounds: a card leaving the shoe, and the dealer peeking at the hole card */
+const SOUNDS = {
+  deal: { src: 'sounds/oxidvideos-taking-playing-card-522520.mp3', volume: 0.6 },
+  check: { src: 'sounds/oxidvideos-taking-playing-card-2-522516.mp3', volume: 1 },
+};
+const SOUND_LEAD = 0.18; // both files open with ~0.19 s of silence: skip it, so the sound lands with the card
+const sound = { ctx: null, buffers: {}, tags: {}, waking: false };
+
+function loadSounds() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  // Web Audio plays on time and on phones, but it needs fetch(), which a page opened as a file can't use
+  if (AC && location.protocol.startsWith('http')) {
+    sound.ctx = new AC();
+    Object.entries(SOUNDS).forEach(([name, s]) => {
+      fetch(s.src).then((r) => r.arrayBuffer()).then((data) => sound.ctx.decodeAudioData(data))
+        .then((buf) => { sound.buffers[name] = buf; }).catch(() => {});
+    });
+  }
+  // Browsers keep sound off until the first click or key press
+  const wake = () => {
+    if (!sound.ctx || sound.ctx.state === 'running' || sound.waking) return;
+    sound.waking = true;
+    sound.ctx.resume().catch(() => {}).finally(() => { sound.waking = false; });
+  };
+  ['pointerdown', 'keydown'].forEach((type) => document.addEventListener(type, wake, true));
+}
+
+function playSound(name) {
+  if (!settings.sound || document.hidden) return;
+  const { src, volume } = SOUNDS[name];
+  const buf = sound.buffers[name];
+  if (buf) {
+    if (sound.ctx.state !== 'running' && !sound.waking) return; // while waking up, it plays as soon as it's on
+    const node = sound.ctx.createBufferSource();
+    const gain = sound.ctx.createGain();
+    node.buffer = buf;
+    gain.gain.value = volume;
+    node.connect(gain).connect(sound.ctx.destination);
+    node.start(0, SOUND_LEAD);
+    return;
+  }
+  // Plain <audio>: a few of each, so a quick deal can overlap
+  const tags = sound.tags[name] ||= [0, 1, 2, 3].map(() => Object.assign(new Audio(src), { preload: 'auto', volume }));
+  const tag = tags.find((t) => t.paused) || tags[0];
+  tag.currentTime = SOUND_LEAD;
+  tag.play().catch(() => {});
+}
+
 // Gives new cards their turn to leave the shoe, in dealing order: one each, the dealer last, then again
 let shoeFree = 0;
 function sendCards() {
   const places = [...tableHands().map((h) => h.cards), state.dealer];
   const most = Math.max(...places.map((cards) => cards.length));
+  const quiet = state.phase === 'review';
+  let fresh = false;
   for (let i = 0; i < most; i++) {
     for (const cards of places) {
       const c = cards[i];
       if (!c || c._in !== undefined) continue;
       c._in = moving() ? Math.max(performance.now(), shoeFree) : -Infinity;
-      if (moving() && state.phase !== 'review') shoeFree = c._in + MOTION.gap;
+      if (!moving()) fresh = true;
+      else if (!quiet) {
+        shoeFree = c._in + MOTION.gap;
+        // a card can be gone by then (left the table, restarted)
+        setTimeout(() => { if (tableCards().includes(c)) playSound('deal'); }, until(c._in));
+      }
     }
   }
+  if (fresh && !quiet) playSound('deal'); // fast dealer: the cards are all out at once
 }
 
 // Starts the flights once the cards are in place and their distance from the shoe is known
@@ -1152,6 +1209,7 @@ function render() {
   if (note.dataset.check !== state.check) { // only when it changes, so its animation runs once
     note.dataset.check = state.check;
     note.innerHTML = DEALER_NOTES[state.check] || '';
+    if (state.check === 'checking' && until(state.checkAt) > -MOTION.peek / 2) playSound('check');
   }
 
   // Player hands
@@ -1551,6 +1609,7 @@ function syncSettingsUI() {
   $('setShowTips').checked = settings.showTips;
   $('btnTips').classList.toggle('on', settings.showTips);
   $('setFast').checked = settings.fast;
+  $('setSound').checked = settings.sound;
   $('btnCount').classList.toggle('on', settings.showCount);
 
   const set = chipSet();
@@ -1680,6 +1739,7 @@ function bindSettings() {
   bindCheck('setStop', 'stopOnMistake');
   bindCheck('setShowTips', 'showTips');
   bindCheck('setFast', 'fast');
+  bindCheck('setSound', 'sound');
 
   bindCheck('setChips', 'chips', () => {
     if (settings.chips && !money.bet.length) { money.bet = minStack(); save(); }
@@ -1740,6 +1800,7 @@ function init() {
   syncSettingsUI();
   bindSettings();
   bindButtonSettings();
+  loadSounds();
   renderChart();
   render();
 
